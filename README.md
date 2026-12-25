@@ -1,8 +1,21 @@
 # agent-presence
 
+[![CI](https://github.com/KaizenSoftwareEC/agent-presence/actions/workflows/ci.yml/badge.svg)](https://github.com/KaizenSoftwareEC/agent-presence/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/KaizenSoftwareEC/agent-presence)](https://github.com/KaizenSoftwareEC/agent-presence/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org)
+
 Cross-platform **Discord Rich Presence** daemon for AI coding agents — written in pure Rust for **Linux, macOS, Windows, and WSL**.
 
 Works globally in **any** terminal, multiplexer, or editor (tmux, Zellij, Ghostty, Windows Terminal, VS Code, Herdr, etc.) by detecting running AI coding agent processes directly.
+
+## Preview
+
+<p align="center">
+  <img src="docs/assets/preview-card.png" alt="Agent Presence Discord profile card" width="320" />
+  &nbsp;&nbsp;&nbsp;
+  <img src="docs/assets/preview-activity.png" alt="Agent Presence Discord activity view" width="280" />
+</p>
 
 ## Supported Agents (Built-in)
 

@@ -1,7 +1,6 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::mpsc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -16,7 +15,7 @@ use crate::domain::catalog::AgentCatalog;
 use crate::domain::formatter::{format_activity, DiscordActivity};
 
 const MAX_BACKOFF_SECS: u64 = 60;
-const HEARTBEAT_INTERVAL_SECS: u64 = 60;
+const HEARTBEAT_INTERVAL_SECS: u64 = 30;
 
 #[derive(Debug, Error)]
 pub enum DaemonError {
@@ -181,14 +180,26 @@ pub fn stop_daemon() -> Result<bool, DaemonError> {
 }
 
 pub fn run_foreground() -> Result<(), DaemonError> {
-    let running = Arc::new(AtomicBool::new(true));
-    let running_signal = Arc::clone(&running);
+    let (stop_tx, stop_rx) = mpsc::sync_channel::<()>(1);
     ctrlc::set_handler(move || {
-        running_signal.store(false, Ordering::SeqCst);
+        let _ = stop_tx.try_send(());
     })?;
 
     let _pid_guard = PidGuard::acquire(Config::pid_file_path())?;
     info!(pid = std::process::id(), "agent-presence daemon started");
+
+    let config_path = Config::config_file_path();
+    let agents_path = Config::agents_file_path();
+    let mut config_mtime = file_mtime(&config_path);
+    let mut agents_mtime = file_mtime(&agents_path);
+    let mut config = Config::load().unwrap_or_else(|err| {
+        warn!(error = %err, "failed to load config; using defaults");
+        Config::default()
+    });
+    let mut catalog = AgentCatalog::load_with_overrides(&agents_path).unwrap_or_else(|err| {
+        warn!(error = %err, "failed to load custom agents.toml; using built-ins");
+        AgentCatalog::builtin()
+    });
 
     let mut detector = AgentDetector::new();
     let mut client: Option<DiscordIpcClient> = None;
@@ -199,16 +210,26 @@ pub fn run_foreground() -> Result<(), DaemonError> {
     let mut next_connect_attempt: u64 = 0;
     let mut warned_missing_client_id = false;
 
-    while running.load(Ordering::SeqCst) {
-        let config = Config::load().unwrap_or_else(|err| {
-            warn!(error = %err, "failed to load config; using defaults");
-            Config::default()
-        });
-        let catalog = AgentCatalog::load_with_overrides(&Config::agents_file_path())
-            .unwrap_or_else(|err| {
-                warn!(error = %err, "failed to load custom agents.toml; using built-ins");
+    loop {
+        let current_config_mtime = file_mtime(&config_path);
+        if current_config_mtime != config_mtime {
+            config_mtime = current_config_mtime;
+            config = Config::load().unwrap_or_else(|err| {
+                warn!(error = %err, "failed to reload config; using defaults");
+                Config::default()
+            });
+            debug!("reloaded config.toml");
+        }
+
+        let current_agents_mtime = file_mtime(&agents_path);
+        if current_agents_mtime != agents_mtime {
+            agents_mtime = current_agents_mtime;
+            catalog = AgentCatalog::load_with_overrides(&agents_path).unwrap_or_else(|err| {
+                warn!(error = %err, "failed to reload custom agents.toml; using built-ins");
                 AgentCatalog::builtin()
             });
+            debug!("reloaded agents.toml");
+        }
 
         let snapshot = detector.detect(&catalog);
 
@@ -229,7 +250,9 @@ pub fn run_foreground() -> Result<(), DaemonError> {
                 );
                 warned_missing_client_id = true;
             }
-            sleep_interruptible(&running, Duration::from_secs(config.poll_interval_secs));
+            if wait_for_stop(&stop_rx, Duration::from_secs(config.poll_interval_secs)) {
+                break;
+            }
             continue;
         };
         warned_missing_client_id = false;
@@ -278,7 +301,9 @@ pub fn run_foreground() -> Result<(), DaemonError> {
             }
         }
 
-        sleep_interruptible(&running, Duration::from_secs(config.poll_interval_secs));
+        if wait_for_stop(&stop_rx, Duration::from_secs(config.poll_interval_secs)) {
+            break;
+        }
     }
 
     if let Some(mut ipc) = client {
@@ -290,15 +315,15 @@ pub fn run_foreground() -> Result<(), DaemonError> {
     Ok(())
 }
 
-fn sleep_interruptible(running: &AtomicBool, duration: Duration) {
-    let step = Duration::from_millis(200);
-    let mut elapsed = Duration::ZERO;
-    while elapsed < duration && running.load(Ordering::SeqCst) {
-        let remaining = duration.saturating_sub(elapsed);
-        let chunk = remaining.min(step);
-        std::thread::sleep(chunk);
-        elapsed += chunk;
-    }
+fn wait_for_stop(rx: &mpsc::Receiver<()>, timeout: Duration) -> bool {
+    matches!(
+        rx.recv_timeout(timeout),
+        Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected)
+    )
+}
+
+fn file_mtime(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
 }
 
 fn now_secs() -> u64 {

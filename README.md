@@ -121,6 +121,10 @@ agent-presence config show
 - Active Git branch is displayed automatically (e.g. `in agent-presence (main)`) and hidden when privacy mode is enabled; disable it with `show_branch = false`.
 - See [`config.example.toml`](config.example.toml) for all options.
 
+## Contributing
+
+Contributions are welcome — especially new AI coding agent rules and icon assets. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ## License
 
 MIT © [KaizenSoftwareEC](https://github.com/KaizenSoftwareEC)

@@ -17,7 +17,7 @@ Works globally in **any** terminal, multiplexer, or editor (tmux, Zellij, Ghostt
 
 ## Supported Agents (Built-in)
 
-- Antigravity (`agy`, `antigravity`, `antigravity-cli`)
+- Antigravity CLI (`agy`, `antigravity-cli`)
 - Claude Code (`claude`)
 - OpenCode (`opencode`)
 - Codex CLI (`codex`)
@@ -29,11 +29,19 @@ Works globally in **any** terminal, multiplexer, or editor (tmux, Zellij, Ghostt
 - Amp (`amp`)
 - Grok CLI (`grok`)
 - Qwen Code (`qwen`)
-- Cursor (`cursor`, `cursor-agent`)
-- Windsurf (`windsurf`)
-- Cline (`cline`)
+- Cursor CLI (`cursor-agent`)
+- Cline standalone CLI (`cline`)
 
 Need another agent? Add it to `agents.toml` — no recompilation required. See [`agents.example.toml`](agents.example.toml).
+
+### How detection works and what it does not claim
+
+- **CLI vs desktop IDE:** IDE main binaries (`Cursor`/`Cursor.exe`, `Windsurf`, `Antigravity` IDE process) are **not** treated as standalone agent CLIs, avoiding a false "agent working" state whenever an editor is merely open. Cline listed above matches its standalone `cline` CLI (Cline running as a VS Code extension inside `extensionHost` is not a separate process). Windsurf is no longer matched by default because its main process is the IDE; you can add custom rules in `agents.toml` if you have a specific wrapper binary.
+- **Process-name and wrapper matching:** exact binary stem match (`process_names`, `.exe`/`.cmd`/`.bat`/`.ps1` normalized), or wrapper runtimes (`node`, `bun`, `deno`, `python`/`python3`/`python3.x`, `sh`/`bash`/`zsh`, `cmd`, `powershell`/`pwsh`) using the interpreter's script entrypoint. Wrapper matching skips flag values (so `--model codex` does not false-match), ignores later arguments passed to the script, ignores inline `-e`/`-c` code strings, and matches script filename stems, explicit `package_dirs` fragments (e.g. `@anthropic-ai/claude-code/` so npm `cli.js` works), and immediate package directories. `exclude_cmdline_tokens` rejects early arguments of lookalike binaries (e.g. `goose` database migrations).
+- **Instance deduplication and session identity:** a wrapper process and its child agent binary of the same rule collapse into **one** detected instance (an ancestor matched by the same rule id wins), while independent instances count separately. `last_active` is tracked per `(pid, start_time)` so PID reuse does not inherit an old activity grace window. `activity_score` is derived from whole-subtree CPU (covering `agent -> sh -> cargo -> rustc` chains).
+- **`Working` / `Idle` status is heuristic:** only process/CPU-derived `Working` and `Idle` exist today. Low CPU while a model streams tokens or waits for approval can look `Idle`, and background build/server children can look `Working`. Real lifecycle states (`Thinking`, `Executing tools`, `Waiting for approval`, `Completed`, `Failed`) require agent hooks/events, planned for later adapter integration — process presence is not mislabeled as those states.
+- **Stable primary and timer:** `agents` and candidate tie-breaks are deterministic (`pid`-sorted, lowest PID on full tie). Primary selection is sticky while the current primary is `Working` so CPU noise does not flip icons/projects. Multi-agent name text is deterministic (primary first, then next rule `id` alphabetically). The elapsed timer (`show_elapsed`) starts at the primary process's `start_time` and stays stable until the primary `(pid, start_time)` changes.
+- **CLI `detect` and `--json`:** `agent-presence detect` samples CPU twice (250 ms apart) so one-shot runs can report `Working` instead of always `Idle` (sysinfo needs two samples). `detect --json` includes `start_time`, `activity_score` and `last_active_age_secs` alongside the previous fields.
 
 ## Installation
 

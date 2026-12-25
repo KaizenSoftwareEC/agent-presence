@@ -8,4 +8,13 @@ id = "my-agent"
 display_name = "My Custom Agent"
 asset_key = "my-agent"
 process_names = ["my-agent"]
+# Only matched inside wrapper runtimes (node, python*, sh, etc.) on the script entrypoint path.
 cmdline_tokens = ["my-agent"]
+
+# Optional: slash-normalized directory path fragments matched for wrapper scripts.
+# Useful when the entrypoint filename is generic (e.g. cli.js) under a known package folder.
+# package_dirs = ["@myorg/my-agent/"]
+
+# Optional: exact early command-line tokens (first 4 args after argv[0]) that disqualify a match
+# for this rule when a binary name collides with a non-agent tool.
+# exclude_cmdline_tokens = ["--migrations"]

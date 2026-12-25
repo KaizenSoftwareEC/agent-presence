@@ -20,6 +20,8 @@ Delivery: work-unit conventional commits on branch `feat/p1-detection-stability`
 
 ## Log
 
+- L2 (remote authorization, 2026-12-25): User verbatim `"Si dale"` answering assistant question `"¿Me autorizas a hacer git push de feat/p1-detection-stability al remoto origin y abrir un Pull Request hacia main para que se ejecute CI en Ubuntu, macOS y Windows (sin mergear ni crear el tag todavía)?"`. Authorized remote scope: push `feat/p1-detection-stability` to `origin` and open PR to `main` via `gh`. Explicitly NOT authorized in this step: merging PR to main, creating or pushing tags, or publishing a GitHub Release.
+
 - S5 (pre-release addendum): User verbatim `"Si dale"` approving assistant's single question: `"¿Quieres que haga ahora la prueba en vivo controlada contra tu Discord en este WSL2 ... y a continuación prepare el bump de versión y el gate de tests en release.yml?"` (assistant explicitly recommended `0.2.0` version bump in that message). Scope: live controlled Discord IPC test with temporary config dirs, restore user's original daemon afterward, version bump to 0.2.0, test/fmt/clippy gate in `release.yml`, and README asset wording correction from live evidence.
 - T4 live evidence (on WSL2 against user's real Windows Discord via pipe bridge):
   - User's original daemon `PID 11632` (bridge `11635`) paused with its own `stop`; restored at end to running state (`PID 74412`, bridge `74416`) and verified `running: true`. No leftover test daemons or orphan bridges; temporary scratch dirs removed.

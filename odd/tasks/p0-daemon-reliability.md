@@ -23,13 +23,18 @@ Delivery: work-unit conventional commits on feature branch (no push/PR). Test ru
 
 ## Log
 
+- L1: User original approval verbatim: `DALE` (after assistant proposed ordered execution: `"Sprint 1 (P0 de fiabilidad/privacidad): ítems 1 y 2 (config atómica/fail-closed, lock de instancia + identidad + SIGTERM graceful) + ítem 3 (worker IPC + validación de handshake/nonce/evt: ERROR + fallback sin assets) + ítem 4 (logs en fichero y status.json de salud)"`). Original prior instruction restricted audit-only work; `DALE` authorizes implementation of that accepted Sprint 1 proposal.
+
+- Baseline verified: branch created `feat/p0-daemon-reliability` from `main` (`e793b45`). Baseline `cargo test --locked` -> 24 passed, 0 failed. Crates.io reachable; `toml_edit 0.22.27` already in lockfile; `tracing-appender 0.2.6` available.
+
 - T5 verification evidence (on HEAD `3c99caa` + docs/help text):
+
   - `cargo build --release --locked` -> Finished release profile in 20.64s (LTO OK).
+
   - `cargo fmt --all -- --check` -> OK; `cargo clippy --locked --all-targets -- -D warnings` -> OK.
+
   - `cargo test --locked` -> 54 unit + 3 daemon_lifecycle + 1 daemon_observability passed, 0 failed.
+
   - Differential check against base `e793b45` built in isolated mktemp scratch (cleaned after): `config path` and `config set-client-id <valid>` identical after root path normalization; `config show` defaults identical; `status --json` had zero changes to pre-existing keys (only 7 new additive fields). Intended changes confirmed: `set-client-id abc` rc=0 on base -> rc=1 on branch; `toggle-privacy` preserves comments on branch (drops on base). Release binary `detect --json` smoke run OK (valid JSON, exit 0).
 
 - T2 evidence: live WSL2 environment confirmed audit H12/H03 (daemon without IPC timeouts hung in `read_exact` on `pipe-bridge` child stdout after SIGTERM; hard kill left orphan `.exe pipe-bridge` PID 31377). Orphan test bridge cleaned (user pre-existing daemon 11632 left untouched). Added `AGENT_PRESENCE_IPC_DISABLED=1` transport guard so integration tests never touch real Discord; with isolation, SIGTERM stop is graceful in ~0.11s across 5 consecutive runs.
-
-- L1: User original approval verbatim: `DALE` (after assistant proposed ordered execution: `"Sprint 1 (P0 de fiabilidad/privacidad): ítems 1 y 2 (config atómica/fail-closed, lock de instancia + identidad + SIGTERM graceful) + ítem 3 (worker IPC + validación de handshake/nonce/evt: ERROR + fallback sin assets) + ítem 4 (logs en fichero y status.json de salud)"`). Original prior instruction restricted audit-only work; `DALE` authorizes implementation of that accepted Sprint 1 proposal.
-- Baseline verified: branch created `feat/p0-daemon-reliability` from `main` (`e793b45`). Baseline `cargo test --locked` -> 24 passed, 0 failed. Crates.io reachable; `toml_edit 0.22.27` already in lockfile; `tracing-appender 0.2.6` available.

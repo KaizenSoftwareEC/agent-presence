@@ -12,9 +12,7 @@ Works globally in **any** terminal, multiplexer, or editor (tmux, Zellij, Ghostt
 ## Preview
 
 <p align="center">
-  <img src="docs/assets/preview-card.png" alt="Agent Presence Discord profile card" width="320" />
-  &nbsp;&nbsp;&nbsp;
-  <img src="docs/assets/preview-activity.png" alt="Agent Presence Discord activity view" width="280" />
+  <img src="docs/assets/preview-card.png" alt="Agent Presence Discord profile card" width="360" />
 </p>
 
 ## Supported Agents (Built-in)

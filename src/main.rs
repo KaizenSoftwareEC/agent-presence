@@ -40,7 +40,7 @@ enum Commands {
     Start,
     /// Stop the running background daemon
     Stop,
-    /// Show daemon status and configuration summary
+    /// Show daemon liveness, Discord connection state and configuration summary
     Status {
         /// Output JSON status
         #[arg(long)]
@@ -63,7 +63,7 @@ enum ConfigAction {
     Path,
     /// Print the current configuration
     Show,
-    /// Set the Discord Application ID in config.toml
+    /// Set the Discord Application ID (17-20 digits) in config.toml
     SetClientId { id: String },
 }
 

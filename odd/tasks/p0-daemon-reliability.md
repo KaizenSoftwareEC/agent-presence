@@ -18,10 +18,16 @@ Delivery: work-unit conventional commits on feature branch (no push/PR). Test ru
 - T1 [S1-S2] inline — status: done (RED: missing fns E0425/E0599 + inline decor loss caught by test; GREEN: 34 passed, clippy -D warnings clean) — atomic private config writes with comment-preserving edits, `deny_unknown_fields`, safe fallback, snowflake validation, daemon keep-last-valid reload policy — commit: 7a0e624
 - T2 [S3] inline — status: done (RED: missing E0422/E0425/E0433; GREEN: 39 unit + 3 integration tests passed, clippy/fmt clean) — instance lock (Unix `flock`, Windows share_mode(0)), atomic PID file with start_time + legacy compat, `state_dir` persistent fallback, identity/start_time checks, graceful SIGTERM with bounded escalation, verified `start_detached` — commit: 6565ff7
 - T3 [S4-S5] inline — status: done (RED: E0425/E0422/E0599 missing API; GREEN: 12 discord tests x10 runs clean) — strict Discord IPC handshake/nonce/opcode/PING handling, typed `RemoteError`, worker thread with coalescing, min update interval, heartbeat, bounded shutdown, reconnect backoff, one-time no-assets retry, client_id change restart — commit: cd705f6
-- T4 [S6] inline — status: done (RED: E0425/E0422/E0432 + E2E health file null; GREEN: 54 unit + 4 integration passed, E2E x5 at 1.16s, clippy/fmt clean) — `tracing-appender` persistent non-blocking file logs (7 rotated files, no ANSI in files, private permissions on Unix), `status.json` atomic health snapshots, `status` merging health + staleness/unresponsive detection — commit: T4_HASH
-- T5 [S7] inline — status: pending — README/config example updates, full fmt/clippy/test checks and isolated CLI differential checks — commit: pending
+- T4 [S6] inline — status: done (RED: E0425/E0422/E0432 + E2E health file null; GREEN: 54 unit + 4 integration passed, E2E x5 at 1.16s, clippy/fmt clean) — `tracing-appender` persistent non-blocking file logs (7 rotated files, no ANSI in files, private permissions on Unix), `status.json` atomic health snapshots, `status` merging health + staleness/unresponsive detection — commit: 3c99caa
+- T5 [S7] inline — status: done — README/config example updates, release build + fmt/clippy/test gates and isolated CLI differential checks — commit: T5_HASH
 
 ## Log
+
+- T5 verification evidence (on HEAD `3c99caa` + docs/help text):
+  - `cargo build --release --locked` -> Finished release profile in 20.64s (LTO OK).
+  - `cargo fmt --all -- --check` -> OK; `cargo clippy --locked --all-targets -- -D warnings` -> OK.
+  - `cargo test --locked` -> 54 unit + 3 daemon_lifecycle + 1 daemon_observability passed, 0 failed.
+  - Differential check against base `e793b45` built in isolated mktemp scratch (cleaned after): `config path` and `config set-client-id <valid>` identical after root path normalization; `config show` defaults identical; `status --json` had zero changes to pre-existing keys (only 7 new additive fields). Intended changes confirmed: `set-client-id abc` rc=0 on base -> rc=1 on branch; `toggle-privacy` preserves comments on branch (drops on base). Release binary `detect --json` smoke run OK (valid JSON, exit 0).
 
 - T2 evidence: live WSL2 environment confirmed audit H12/H03 (daemon without IPC timeouts hung in `read_exact` on `pipe-bridge` child stdout after SIGTERM; hard kill left orphan `.exe pipe-bridge` PID 31377). Orphan test bridge cleaned (user pre-existing daemon 11632 left untouched). Added `AGENT_PRESENCE_IPC_DISABLED=1` transport guard so integration tests never touch real Discord; with isolation, SIGTERM stop is graceful in ~0.11s across 5 consecutive runs.
 

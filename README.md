@@ -76,7 +76,11 @@ If you are building from source or want a custom app name/icons:
 agent-presence config set-client-id YOUR_APPLICATION_ID
 ```
 
-Or set `AGENT_PRESENCE_CLIENT_ID` / `DISCORD_CLIENT_ID` in your environment.
+`client_id` must be 17–20 decimal digits. It can also be set via `AGENT_PRESENCE_CLIENT_ID` or `DISCORD_CLIENT_ID` in your environment.
+
+### Asset behavior on errors
+
+Discord validates `large_image`/`small_image` keys against the application. If Discord rejects a presence update with icons (for example, a custom `agents.toml` `asset_key` not uploaded to your application), the daemon retries once without icons for the rest of that connection instead of silently dropping the update. Handshake errors and invalid client IDs are reported in `agent-presence status` and in the log file.
 
 ### Optional Rich Presence Asset Keys
 
@@ -106,6 +110,7 @@ agent-presence run
 
 # Check status / stop / toggle privacy mode
 agent-presence status
+agent-presence status --json
 agent-presence toggle-privacy
 agent-presence stop
 
@@ -114,11 +119,25 @@ agent-presence config path
 agent-presence config show
 ```
 
+### Daemon lifecycle, diagnostics and logs
+
+- **Single instance:** the daemon holds an OS-level lock (`daemon.lock` in its state directory) and verifies PID + process start time + executable name. A second `run` fails with `already running`, and `stop` never kills an unrelated process that reused an old PID.
+- **Graceful stop:** on Linux/macOS `stop` sends `SIGTERM` so the daemon clears Discord presence and closes IPC cleanly (escalating to `SIGKILL` only after 3s). On Windows `stop` verifies identity and terminates the process.
+- **State directory:** Linux `$XDG_STATE_HOME/agent-presence` (or `~/.local/state/agent-presence`); Windows `%LOCALAPPDATA%\agent-presence`; macOS `~/Library/Application Support/agent-presence` (not `Caches`). Override with `AGENT_PRESENCE_STATE_DIR`.
+- **Persistent logs:** `run` writes daily-rotated plain-text (non-ANSI) logs keeping 7 files via `tracing-appender` to `<state_dir>/logs` on Linux/Windows and `~/Library/Logs/agent-presence` on macOS. Override with `AGENT_PRESENCE_LOGS_DIR`. Set `RUST_LOG` (default `info`) for log filtering.
+- **`status.json` and `status`:** the daemon writes an atomic `<state_dir>/status.json` snapshot (schema version 1) with connection state, last confirmed sync time, agent count, redacted project labels (never `cwd`) and config reload errors. `status`/`status --json` merge it and set `unresponsive: true` if the snapshot is stale.
+- **Test/offline switch:** `AGENT_PRESENCE_IPC_DISABLED=1` prevents connecting to Discord IPC (useful for integration tests and reporter-only experiments).
+
 ## Privacy
 
-- Toggle live masking anytime: `agent-presence toggle-privacy` (changes take effect on the next poll without restarting).
-- Hide specific repositories via `hidden_projects = ["secret-repo"]` in `config.toml`.
+- Toggle live masking anytime: `agent-presence toggle-privacy` (changes take effect on the next poll without restarting, preserves TOML comments via atomic edit, and uses 0600 permissions on Unix).
+- Hide specific repositories via `hidden_projects = ["secret-repo"]` in `config.toml` (case-insensitive match on displayed project name).
 - Active Git branch is displayed automatically (e.g. `in agent-presence (main)`) and hidden when privacy mode is enabled; disable it with `show_branch = false`.
+- **Fail-closed configuration:**
+  - Unknown keys (for example a typo like `privacy_mod = true`) are rejected with a validation error naming the key instead of being silently ignored.
+  - If hot reload encounters invalid TOML or unknown keys, the daemon **keeps its previous valid configuration** in memory.
+  - If the config file is already invalid on cold start, the daemon starts with a safe private fallback (`privacy_mode = true`, `show_branch = false`) and reports `config_loaded_ok: false` / `config_error` in `status` and `status.json`.
+  - `config.toml` writes are atomic (temp file + rename). Note that configs with unknown keys now fail validation — run `agent-presence config show` or check `agent-presence status` to see the offending key.
 - See [`config.example.toml`](config.example.toml) for all options.
 
 ## Contributing

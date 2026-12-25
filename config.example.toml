@@ -1,11 +1,12 @@
 # Copy this file to the path printed by `agent-presence config path`
 # (or leave it absent to use defaults).
 
-# Optional override for the Discord Application ID.
+# Optional override for the Discord Application ID (17 to 20 digits).
 # Can also be set via AGENT_PRESENCE_CLIENT_ID or DISCORD_CLIENT_ID.
-# client_id = "123456789012345678"
+# Unknown keys in this file cause validation errors (checked on load / reported by status).
+# client_id = "1586128368909418600"
 
-# Polling interval in seconds.
+# Polling interval in seconds (0 is clamped to 1).
 poll_interval_secs = 5
 
 # Hide all project names in Discord ("in a private project").

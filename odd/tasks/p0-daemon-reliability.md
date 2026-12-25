@@ -16,8 +16,8 @@ Delivery: work-unit conventional commits on feature branch (no push/PR). Test ru
 ## Tasks
 
 - T1 [S1-S2] inline — status: done (RED: missing fns E0425/E0599 + inline decor loss caught by test; GREEN: 34 passed, clippy -D warnings clean) — atomic private config writes with comment-preserving edits, `deny_unknown_fields`, safe fallback, snowflake validation, daemon keep-last-valid reload policy — commit: 7a0e624
-- T2 [S3] inline — status: done (RED: missing E0422/E0425/E0433; GREEN: 39 unit + 3 integration tests passed, clippy/fmt clean) — instance lock (Unix `flock`, Windows share_mode(0)), atomic PID file with start_time + legacy compat, `state_dir` persistent fallback, identity/start_time checks, graceful SIGTERM with bounded escalation, verified `start_detached` — commit: T2_HASH
-- T3 [S4-S5] inline — status: pending — strict Discord IPC handshake/nonce/opcode/PING handling, typed `RemoteError`, worker thread with coalescing, min update interval, heartbeat, bounded shutdown, reconnect backoff, one-time no-assets retry, client_id change restart — commit: pending
+- T2 [S3] inline — status: done (RED: missing E0422/E0425/E0433; GREEN: 39 unit + 3 integration tests passed, clippy/fmt clean) — instance lock (Unix `flock`, Windows share_mode(0)), atomic PID file with start_time + legacy compat, `state_dir` persistent fallback, identity/start_time checks, graceful SIGTERM with bounded escalation, verified `start_detached` — commit: 6565ff7
+- T3 [S4-S5] inline — status: pending — strict Discord IPC handshake/nonce/opcode/PING handling, typed `RemoteError`, worker thread with coalescing, min update interval, heartbeat, bounded shutdown, reconnect backoff, one-time no-assets retry, client_id change restart — commit: T3_HASH
 - T4 [S6] inline — status: pending — `tracing-appender` persistent non-blocking file logs (7 rotated files, no ANSI in files, private permissions on Unix), `status.json` atomic health snapshots, `status` merging health + staleness/unresponsive detection — commit: pending
 - T5 [S7] inline — status: pending — README/config example updates, full fmt/clippy/test checks and isolated CLI differential checks — commit: pending
 

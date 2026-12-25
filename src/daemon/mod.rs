@@ -12,13 +12,10 @@ use tracing::{debug, info, warn};
 
 use crate::config::Config;
 use crate::detector::AgentDetector;
-use crate::discord::DiscordIpcClient;
+use crate::discord::worker::DiscordWorker;
 use crate::domain::catalog::AgentCatalog;
-use crate::domain::formatter::{format_activity, DiscordActivity};
+use crate::domain::formatter::format_activity;
 use crate::fsutil;
-
-const MAX_BACKOFF_SECS: u64 = 60;
-const HEARTBEAT_INTERVAL_SECS: u64 = 30;
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(3);
 const STARTUP_READY_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -438,12 +435,9 @@ pub fn run_foreground() -> Result<(), DaemonError> {
     });
 
     let mut detector = AgentDetector::new();
-    let mut client: Option<DiscordIpcClient> = None;
-    let mut last_activity: Option<DiscordActivity> = None;
-    let mut last_sync_at: u64 = 0;
+    let mut worker: Option<DiscordWorker> = None;
+    let mut active_client_id: Option<String> = None;
     let mut session_start: Option<u64> = None;
-    let mut reconnect_backoff_secs: u64 = 2;
-    let mut next_connect_attempt: u64 = 0;
     let mut warned_missing_client_id = false;
 
     loop {
@@ -484,62 +478,26 @@ pub fn run_foreground() -> Result<(), DaemonError> {
         let desired_activity = format_activity(&snapshot, &config, session_start.unwrap_or(now));
 
         let client_id = config.effective_client_id();
-        let Some(client_id) = client_id else {
-            if !warned_missing_client_id {
-                warn!(
-                    "no Discord Application ID configured; run `agent-presence config set-client-id <ID>` or set DISCORD_CLIENT_ID"
-                );
-                warned_missing_client_id = true;
+        if client_id != active_client_id {
+            if let Some(old) = worker.take() {
+                old.shutdown();
             }
-            if wait_for_stop(&stop_rx, Duration::from_secs(config.poll_interval_secs)) {
-                break;
+            if let Some(ref id) = client_id {
+                worker = Some(DiscordWorker::spawn(id.clone()));
             }
-            continue;
-        };
-        warned_missing_client_id = false;
-
-        if client.is_none() && now >= next_connect_attempt {
-            match DiscordIpcClient::connect(&client_id) {
-                Ok(connected) => {
-                    info!("connected to Discord IPC");
-                    client = Some(connected);
-                    last_activity = None;
-                    last_sync_at = 0;
-                    reconnect_backoff_secs = 2;
-                }
-                Err(err) => {
-                    debug!(error = %err, backoff = reconnect_backoff_secs, "Discord IPC unavailable");
-                    next_connect_attempt = now + reconnect_backoff_secs;
-                    reconnect_backoff_secs = (reconnect_backoff_secs * 2).min(MAX_BACKOFF_SECS);
-                }
-            }
+            active_client_id = client_id.clone();
         }
 
-        if let Some(ipc) = client.as_mut() {
-            let needs_sync = desired_activity != last_activity
-                || now.saturating_sub(last_sync_at) >= HEARTBEAT_INTERVAL_SECS;
-            if needs_sync {
-                let result = match desired_activity {
-                    Some(ref activity) => ipc.set_activity(activity),
-                    None => ipc.clear_activity(),
-                };
-
-                match result {
-                    Ok(()) => {
-                        debug!(?desired_activity, "updated Discord presence");
-                        last_activity = desired_activity;
-                        last_sync_at = now;
-                    }
-                    Err(err) => {
-                        warn!(error = %err, "lost Discord IPC connection; will reconnect");
-                        client = None;
-                        last_activity = None;
-                        last_sync_at = 0;
-                        next_connect_attempt = now + reconnect_backoff_secs;
-                        reconnect_backoff_secs = (reconnect_backoff_secs * 2).min(MAX_BACKOFF_SECS);
-                    }
-                }
-            }
+        if let Some(ref w) = worker {
+            w.sync(desired_activity.clone());
+        } else if !warned_missing_client_id {
+            warn!(
+                "no Discord Application ID configured; run `agent-presence config set-client-id <ID>` or set DISCORD_CLIENT_ID"
+            );
+            warned_missing_client_id = true;
+        }
+        if client_id.is_some() {
+            warned_missing_client_id = false;
         }
 
         if wait_for_stop(&stop_rx, Duration::from_secs(config.poll_interval_secs)) {
@@ -547,9 +505,8 @@ pub fn run_foreground() -> Result<(), DaemonError> {
         }
     }
 
-    if let Some(mut ipc) = client {
-        let _ = ipc.clear_activity();
-        ipc.close();
+    if let Some(w) = worker.take() {
+        w.shutdown();
     }
 
     info!("agent-presence daemon stopped");

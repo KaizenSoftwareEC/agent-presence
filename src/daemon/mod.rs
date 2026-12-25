@@ -1,10 +1,12 @@
+use std::fs::{self, File, OpenOptions};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use serde::{Deserialize, Serialize};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 use thiserror::Error;
 use tracing::{debug, info, warn};
 
@@ -13,21 +15,32 @@ use crate::detector::AgentDetector;
 use crate::discord::DiscordIpcClient;
 use crate::domain::catalog::AgentCatalog;
 use crate::domain::formatter::{format_activity, DiscordActivity};
+use crate::fsutil;
 
 const MAX_BACKOFF_SECS: u64 = 60;
 const HEARTBEAT_INTERVAL_SECS: u64 = 30;
+const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(3);
+const STARTUP_READY_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Error)]
 pub enum DaemonError {
-    #[error("failed to manage PID file at {path}: {source}")]
+    #[error("agent-presence daemon is already running")]
+    AlreadyRunning,
+    #[error("failed to manage PID/lock file at {path}: {source}")]
     PidFile {
         path: String,
         source: std::io::Error,
     },
+    #[cfg(unix)]
+    #[error("failed to install signal handler: {0}")]
+    Signal(#[from] std::io::Error),
+    #[cfg(windows)]
     #[error("failed to install signal handler: {0}")]
     Signal(#[from] ctrlc::Error),
     #[error("failed to spawn detached daemon: {0}")]
     Spawn(std::io::Error),
+    #[error("daemon process exited immediately during startup (exit code {0:?})")]
+    DaemonExitedEarly(Option<i32>),
     #[error("failed to resolve current executable path: {0}")]
     CurrentExe(std::io::Error),
     #[error("daemon process {0} did not terminate cleanly")]
@@ -44,52 +57,191 @@ pub struct DaemonStatus {
     pub privacy_mode: bool,
 }
 
-struct PidGuard {
-    path: PathBuf,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PidFileInfo {
+    pub pid: u32,
+    pub start_time: Option<u64>,
 }
 
-impl PidGuard {
-    fn acquire(path: PathBuf) -> Result<Self, DaemonError> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|source| DaemonError::PidFile {
+#[derive(Debug)]
+struct InstanceLock {
+    _file: File,
+    pid: u32,
+    pid_path: PathBuf,
+}
+
+impl InstanceLock {
+    fn acquire() -> Result<Self, DaemonError> {
+        Self::acquire_paths(Config::lock_file_path(), Config::pid_file_path())
+    }
+
+    #[cfg(test)]
+    fn acquire_in(dir: &Path) -> Result<Self, DaemonError> {
+        Self::acquire_paths(dir.join("daemon.lock"), dir.join("agent-presence.pid"))
+    }
+
+    fn acquire_paths(lock_path: PathBuf, pid_path: PathBuf) -> Result<Self, DaemonError> {
+        if let Some(parent) = lock_path.parent() {
+            fsutil::create_private_dir_all(parent).map_err(|source| DaemonError::PidFile {
                 path: parent.display().to_string(),
                 source,
             })?;
         }
-        std::fs::write(&path, std::process::id().to_string()).map_err(|source| {
-            DaemonError::PidFile {
-                path: path.display().to_string(),
-                source,
+
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(0);
+        }
+        let file = options.open(&lock_path).map_err(|source| {
+            if is_lock_contention(&source) {
+                DaemonError::AlreadyRunning
+            } else {
+                DaemonError::PidFile {
+                    path: lock_path.display().to_string(),
+                    source,
+                }
             }
         })?;
-        Ok(Self { path })
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            // Safety: valid open file descriptor owned by `file`; flock is non-blocking here.
+            let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if rc != 0 {
+                let source = std::io::Error::last_os_error();
+                return Err(if is_lock_contention(&source) {
+                    DaemonError::AlreadyRunning
+                } else {
+                    DaemonError::PidFile {
+                        path: lock_path.display().to_string(),
+                        source,
+                    }
+                });
+            }
+        }
+
+        let lock = Self {
+            _file: file,
+            pid: std::process::id(),
+            pid_path,
+        };
+        let info = PidFileInfo {
+            pid: lock.pid,
+            start_time: current_process_start_time(lock.pid),
+        };
+        lock.write_info(&info)?;
+        Ok(lock)
+    }
+
+    fn write_info(&self, info: &PidFileInfo) -> Result<(), DaemonError> {
+        write_pid_file_to(&self.pid_path, info).map_err(|source| DaemonError::PidFile {
+            path: self.pid_path.display().to_string(),
+            source,
+        })
     }
 }
 
-impl Drop for PidGuard {
+impl Drop for InstanceLock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        if read_pid_info_from(&self.pid_path).is_some_and(|info| info.pid == self.pid) {
+            let _ = fs::remove_file(&self.pid_path);
+        }
     }
 }
 
-pub fn read_pid() -> Option<u32> {
-    let raw = std::fs::read_to_string(Config::pid_file_path()).ok()?;
-    raw.trim().parse::<u32>().ok()
+fn is_lock_contention(err: &std::io::Error) -> bool {
+    if err.kind() == ErrorKind::WouldBlock {
+        return true;
+    }
+    matches!(err.raw_os_error(), Some(32) | Some(33))
 }
 
-pub fn is_pid_alive(pid: u32) -> bool {
+fn write_pid_file_to(path: &Path, info: &PidFileInfo) -> std::io::Result<()> {
+    let body = serde_json::to_string(info)
+        .map_err(|err| std::io::Error::new(ErrorKind::InvalidData, err))?;
+    fsutil::write_atomic(path, body.as_bytes())
+}
+
+fn read_pid_info_from(path: &Path) -> Option<PidFileInfo> {
+    let raw = fs::read_to_string(path).ok()?;
+    parse_pid_file(&raw)
+}
+
+fn parse_pid_file(raw: &str) -> Option<PidFileInfo> {
+    let trimmed = raw.trim();
+    if let Ok(pid) = trimmed.parse::<u32>() {
+        return Some(PidFileInfo {
+            pid,
+            start_time: None,
+        });
+    }
+    serde_json::from_str::<PidFileInfo>(trimmed).ok()
+}
+
+fn current_process_start_time(pid: u32) -> Option<u64> {
     let mut sys = System::new();
-    let target = Pid::from_u32(pid);
+    refresh_target(&mut sys, pid);
+    sys.process(Pid::from_u32(pid)).map(|p| p.start_time())
+}
+
+fn refresh_target(sys: &mut System, pid: u32) {
     sys.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&[target]),
+        ProcessesToUpdate::Some(&[Pid::from_u32(pid)]),
         true,
         ProcessRefreshKind::nothing(),
     );
-    sys.process(target).is_some()
+}
+
+fn is_process_alive_in(sys: &mut System, pid: u32) -> bool {
+    refresh_target(sys, pid);
+    sys.process(Pid::from_u32(pid))
+        .is_some_and(|p| p.status() != ProcessStatus::Zombie)
+}
+
+fn is_matching_daemon_process(
+    process_name: &str,
+    process_start_time: u64,
+    expected_start_time: Option<u64>,
+) -> bool {
+    let lower = process_name.trim().to_ascii_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    if stem != "agent-presence" {
+        return false;
+    }
+    match expected_start_time {
+        Some(expected) if expected != 0 => process_start_time == expected,
+        _ => true,
+    }
+}
+
+fn verified_daemon_alive(sys: &mut System, info: &PidFileInfo) -> bool {
+    refresh_target(sys, info.pid);
+    sys.process(Pid::from_u32(info.pid))
+        .filter(|p| p.status() != ProcessStatus::Zombie)
+        .is_some_and(|p| {
+            is_matching_daemon_process(&p.name().to_string_lossy(), p.start_time(), info.start_time)
+        })
+}
+
+fn cleanup_stale_legacy_pid_file(sys: &mut System) {
+    if let Some(legacy) = Config::legacy_pid_file_path() {
+        if let Some(info) = read_pid_info_from(&legacy) {
+            if !verified_daemon_alive(sys, &info) {
+                let _ = fs::remove_file(&legacy);
+            }
+        }
+    }
 }
 
 pub fn status() -> DaemonStatus {
-    let pid = read_pid().filter(|&p| is_pid_alive(p));
+    let mut sys = System::new();
+    let pid = read_pid_info_from(&Config::pid_file_path())
+        .filter(|info| verified_daemon_alive(&mut sys, info))
+        .map(|info| info.pid);
     let config = Config::load().unwrap_or_default();
 
     DaemonStatus {
@@ -103,9 +255,22 @@ pub fn status() -> DaemonStatus {
 }
 
 pub fn start_detached() -> Result<Option<u32>, DaemonError> {
-    if let Some(existing) = read_pid().filter(|&p| is_pid_alive(p)) {
-        info!(pid = existing, "agent-presence daemon is already running");
+    let mut sys = System::new();
+    if let Some(existing) = read_pid_info_from(&Config::pid_file_path())
+        .filter(|info| verified_daemon_alive(&mut sys, info))
+    {
+        info!(
+            pid = existing.pid,
+            "agent-presence daemon is already running"
+        );
         return Ok(None);
+    }
+    cleanup_stale_legacy_pid_file(&mut sys);
+    let pid_path = Config::pid_file_path();
+    if let Some(stale) = read_pid_info_from(&pid_path) {
+        if !verified_daemon_alive(&mut sys, &stale) {
+            let _ = fs::remove_file(&pid_path);
+        }
     }
 
     let exe = std::env::current_exe().map_err(DaemonError::CurrentExe)?;
@@ -138,54 +303,125 @@ pub fn start_detached() -> Result<Option<u32>, DaemonError> {
         cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
     }
 
-    let child = cmd.spawn().map_err(DaemonError::Spawn)?;
+    let mut child = cmd.spawn().map_err(DaemonError::Spawn)?;
+    let deadline = std::time::Instant::now() + STARTUP_READY_TIMEOUT;
+    while std::time::Instant::now() < deadline {
+        if let Some(exit_status) = child.try_wait().map_err(DaemonError::Spawn)? {
+            return Err(DaemonError::DaemonExitedEarly(exit_status.code()));
+        }
+        if read_pid_info_from(&pid_path).is_some_and(|info| info.pid == child.id()) {
+            return Ok(Some(child.id()));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     Ok(Some(child.id()))
 }
 
 pub fn stop_daemon() -> Result<bool, DaemonError> {
     let pid_path = Config::pid_file_path();
-    let Some(pid) = read_pid() else {
-        let _ = std::fs::remove_file(&pid_path);
+    let mut sys = System::new();
+    cleanup_stale_legacy_pid_file(&mut sys);
+
+    let Some(info) = read_pid_info_from(&pid_path) else {
+        let _ = fs::remove_file(&pid_path);
         return Ok(false);
     };
 
-    if !is_pid_alive(pid) {
-        let _ = std::fs::remove_file(&pid_path);
+    if !verified_daemon_alive(&mut sys, &info) {
+        let _ = fs::remove_file(&pid_path);
         return Ok(false);
     }
 
-    let mut sys = System::new();
-    let target = Pid::from_u32(pid);
-    sys.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&[target]),
-        true,
-        ProcessRefreshKind::nothing(),
+    terminate_graceful(&sys, info.pid).map_err(|_| DaemonError::StopFailed(info.pid))?;
+
+    if wait_until_dead(&mut sys, info.pid, GRACEFUL_STOP_TIMEOUT) {
+        let _ = fs::remove_file(&pid_path);
+        return Ok(true);
+    }
+
+    warn!(
+        pid = info.pid,
+        "graceful shutdown timed out; escalating to hard kill"
     );
-    if let Some(proc_handle) = sys.process(target) {
-        if !proc_handle.kill() {
-            return Err(DaemonError::StopFailed(pid));
-        }
+    if let Some(proc_handle) = sys.process(Pid::from_u32(info.pid)) {
+        let _ = proc_handle.kill();
+    }
+    if !wait_until_dead(&mut sys, info.pid, Duration::from_secs(1)) {
+        return Err(DaemonError::StopFailed(info.pid));
     }
 
-    // Give the OS a short window to reap the terminated process.
-    for _ in 0..20 {
-        if !is_pid_alive(pid) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-
-    let _ = std::fs::remove_file(&pid_path);
+    let _ = fs::remove_file(&pid_path);
     Ok(true)
 }
 
-pub fn run_foreground() -> Result<(), DaemonError> {
-    let (stop_tx, stop_rx) = mpsc::sync_channel::<()>(1);
-    ctrlc::set_handler(move || {
-        let _ = stop_tx.try_send(());
-    })?;
+#[cfg(unix)]
+fn terminate_graceful(_sys: &System, pid: u32) -> std::io::Result<()> {
+    // Safety: sending SIGTERM to a verified PID; no memory is dereferenced.
+    let rc = unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    if rc == 0 {
+        return Ok(());
+    }
+    let err = std::io::Error::last_os_error();
+    if err.raw_os_error() == Some(libc::ESRCH) {
+        Ok(())
+    } else {
+        Err(err)
+    }
+}
 
-    let _pid_guard = PidGuard::acquire(Config::pid_file_path())?;
+#[cfg(windows)]
+fn terminate_graceful(sys: &System, pid: u32) -> std::io::Result<()> {
+    match sys.process(Pid::from_u32(pid)) {
+        Some(proc_handle) if proc_handle.kill() => Ok(()),
+        Some(_) => Err(std::io::Error::other("process kill request was rejected")),
+        None => Ok(()),
+    }
+}
+
+fn wait_until_dead(sys: &mut System, pid: u32, timeout: Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    while std::time::Instant::now() < deadline {
+        if !is_process_alive_in(sys, pid) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    !is_process_alive_in(sys, pid)
+}
+
+pub fn run_foreground() -> Result<(), DaemonError> {
+    #[cfg(unix)]
+    unsafe {
+        // Restrict default permissions of daemon-created files to owner-only (0600/0700).
+        libc::umask(0o077);
+    }
+
+    let _instance_lock = InstanceLock::acquire()?;
+    let (stop_tx, stop_rx) = mpsc::sync_channel::<()>(1);
+
+    #[cfg(unix)]
+    let (_signal_handle, signal_thread) = {
+        use std::sync::mpsc::TrySendError;
+        let mut signals = signal_hook::iterator::Signals::new([libc::SIGINT, libc::SIGTERM])?;
+        let handle = signals.handle();
+        let thread = std::thread::spawn(move || {
+            for _sig in signals.forever() {
+                match stop_tx.try_send(()) {
+                    Ok(()) | Err(TrySendError::Full(())) => {}
+                    Err(TrySendError::Disconnected(())) => break,
+                }
+            }
+        });
+        (handle, thread)
+    };
+
+    #[cfg(windows)]
+    {
+        ctrlc::set_handler(move || {
+            let _ = stop_tx.try_send(());
+        })?;
+    }
+
     info!(pid = std::process::id(), "agent-presence daemon started");
 
     let config_path = Config::config_file_path();
@@ -317,6 +553,11 @@ pub fn run_foreground() -> Result<(), DaemonError> {
     }
 
     info!("agent-presence daemon stopped");
+    #[cfg(unix)]
+    {
+        _signal_handle.close();
+        let _ = signal_thread.join();
+    }
     Ok(())
 }
 
@@ -336,4 +577,85 @@ fn now_secs() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_dir_prefers_persistent_data_over_cache() {
+        let base = crate::config::state_dir_base_from(
+            Some(PathBuf::from("/state")),
+            Some(PathBuf::from("/local")),
+            Some(PathBuf::from("/cache")),
+        );
+        assert_eq!(base, Some(PathBuf::from("/state")));
+
+        let base = crate::config::state_dir_base_from(
+            None,
+            Some(PathBuf::from("/local")),
+            Some(PathBuf::from("/cache")),
+        );
+        assert_eq!(base, Some(PathBuf::from("/local")));
+
+        let base = crate::config::state_dir_base_from(None, None, Some(PathBuf::from("/cache")));
+        assert_eq!(base, Some(PathBuf::from("/cache")));
+    }
+
+    #[test]
+    fn parses_json_and_legacy_pid_files() {
+        let info = parse_pid_file(r#"{"pid":4242,"start_time":123456}"#).unwrap();
+        assert_eq!(info.pid, 4242);
+        assert_eq!(info.start_time, Some(123456));
+
+        let legacy = parse_pid_file("4242\n").unwrap();
+        assert_eq!(legacy.pid, 4242);
+        assert_eq!(legacy.start_time, None);
+
+        assert!(parse_pid_file("not-a-pid").is_none());
+        assert!(parse_pid_file("{}").is_none());
+    }
+
+    #[test]
+    fn identity_check_rejects_foreign_names_and_reused_start_times() {
+        assert!(is_matching_daemon_process("agent-presence", 100, Some(100)));
+        assert!(is_matching_daemon_process(
+            "Agent-Presence.exe",
+            100,
+            Some(100)
+        ));
+        assert!(is_matching_daemon_process("agent-presence", 100, None));
+
+        assert!(!is_matching_daemon_process("postgres", 100, Some(100)));
+        assert!(!is_matching_daemon_process("sleep", 100, None));
+        assert!(!is_matching_daemon_process(
+            "agent-presence",
+            200,
+            Some(100)
+        ));
+    }
+
+    #[test]
+    fn instance_lock_is_exclusive_until_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = InstanceLock::acquire_in(dir.path()).unwrap();
+        let second = InstanceLock::acquire_in(dir.path()).unwrap_err();
+        assert!(matches!(second, DaemonError::AlreadyRunning));
+        drop(first);
+        let third = InstanceLock::acquire_in(dir.path()).unwrap();
+        drop(third);
+    }
+
+    #[test]
+    fn pid_file_roundtrips_atomically() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("agent-presence.pid");
+        let info = PidFileInfo {
+            pid: 98765,
+            start_time: Some(555),
+        };
+        write_pid_file_to(&path, &info).unwrap();
+        assert_eq!(read_pid_info_from(&path), Some(info));
+    }
 }

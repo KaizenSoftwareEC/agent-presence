@@ -15,13 +15,15 @@ Delivery: work-unit conventional commits on feature branch (no push/PR). Test ru
 
 ## Tasks
 
-- T1 [S1-S2] inline — status: done (RED: missing fns E0425/E0599 + inline decor loss caught by test; GREEN: 34 passed, clippy -D warnings clean) — atomic private config writes with comment-preserving edits, `deny_unknown_fields`, safe fallback, snowflake validation, daemon keep-last-valid reload policy — commit: see git log T1 (hash recorded next update)
-- T2 [S3] inline — status: pending — instance lock (Unix `flock`, Windows share_mode(0)), atomic PID file with start_time + legacy compat, `state_dir` persistent fallback, identity/start_time checks, graceful SIGTERM with bounded escalation, verified `start_detached` — commit: pending
+- T1 [S1-S2] inline — status: done (RED: missing fns E0425/E0599 + inline decor loss caught by test; GREEN: 34 passed, clippy -D warnings clean) — atomic private config writes with comment-preserving edits, `deny_unknown_fields`, safe fallback, snowflake validation, daemon keep-last-valid reload policy — commit: 7a0e624
+- T2 [S3] inline — status: done (RED: missing E0422/E0425/E0433; GREEN: 39 unit + 3 integration tests passed, clippy/fmt clean) — instance lock (Unix `flock`, Windows share_mode(0)), atomic PID file with start_time + legacy compat, `state_dir` persistent fallback, identity/start_time checks, graceful SIGTERM with bounded escalation, verified `start_detached` — commit: T2_HASH
 - T3 [S4-S5] inline — status: pending — strict Discord IPC handshake/nonce/opcode/PING handling, typed `RemoteError`, worker thread with coalescing, min update interval, heartbeat, bounded shutdown, reconnect backoff, one-time no-assets retry, client_id change restart — commit: pending
 - T4 [S6] inline — status: pending — `tracing-appender` persistent non-blocking file logs (7 rotated files, no ANSI in files, private permissions on Unix), `status.json` atomic health snapshots, `status` merging health + staleness/unresponsive detection — commit: pending
 - T5 [S7] inline — status: pending — README/config example updates, full fmt/clippy/test checks and isolated CLI differential checks — commit: pending
 
 ## Log
+
+- T2 evidence: live WSL2 environment confirmed audit H12/H03 (daemon without IPC timeouts hung in `read_exact` on `pipe-bridge` child stdout after SIGTERM; hard kill left orphan `.exe pipe-bridge` PID 31377). Orphan test bridge cleaned (user pre-existing daemon 11632 left untouched). Added `AGENT_PRESENCE_IPC_DISABLED=1` transport guard so integration tests never touch real Discord; with isolation, SIGTERM stop is graceful in ~0.11s across 5 consecutive runs.
 
 - L1: User original approval verbatim: `DALE` (after assistant proposed ordered execution: `"Sprint 1 (P0 de fiabilidad/privacidad): ítems 1 y 2 (config atómica/fail-closed, lock de instancia + identidad + SIGTERM graceful) + ítem 3 (worker IPC + validación de handshake/nonce/evt: ERROR + fallback sin assets) + ítem 4 (logs en fichero y status.json de salud)"`). Original prior instruction restricted audit-only work; `DALE` authorizes implementation of that accepted Sprint 1 proposal.
 - Baseline verified: branch created `feat/p0-daemon-reliability` from `main` (`e793b45`). Baseline `cargo test --locked` -> 24 passed, 0 failed. Crates.io reachable; `toml_edit 0.22.27` already in lockfile; `tracing-appender 0.2.6` available.

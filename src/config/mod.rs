@@ -73,8 +73,22 @@ impl Config {
     pub fn state_dir() -> PathBuf {
         resolve_dir(
             &["AGENT_PRESENCE_STATE_DIR"],
-            dirs::state_dir().or_else(dirs::cache_dir),
+            state_dir_base_from(dirs::state_dir(), dirs::data_local_dir(), dirs::cache_dir()),
         )
+    }
+
+    pub fn lock_file_path() -> PathBuf {
+        Self::state_dir().join("daemon.lock")
+    }
+
+    pub(crate) fn legacy_pid_file_path() -> Option<PathBuf> {
+        let legacy_base = resolve_dir(&["AGENT_PRESENCE_STATE_DIR"], dirs::cache_dir());
+        let legacy_path = legacy_base.join("agent-presence.pid");
+        if legacy_path == Self::pid_file_path() {
+            None
+        } else {
+            Some(legacy_path)
+        }
     }
 
     pub fn config_file_path() -> PathBuf {
@@ -239,6 +253,14 @@ pub fn initial_config_from(result: Result<Config, ConfigError>) -> (Config, Opti
             (Config::safe_fallback(), Some(message))
         }
     }
+}
+
+pub(crate) fn state_dir_base_from(
+    xdg_state: Option<PathBuf>,
+    data_local: Option<PathBuf>,
+    cache: Option<PathBuf>,
+) -> Option<PathBuf> {
+    xdg_state.or(data_local).or(cache)
 }
 
 fn resolve_dir(env_keys: &[&str], fallback_base: Option<PathBuf>) -> PathBuf {

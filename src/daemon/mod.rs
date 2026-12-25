@@ -115,6 +115,21 @@ pub fn start_detached() -> Result<Option<u32>, DaemonError> {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Safety: `setsid()` is async-signal-safe and detaches the daemon into its own session
+        // so it survives when the spawning shell or terminal exits.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

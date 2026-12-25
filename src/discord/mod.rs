@@ -88,7 +88,8 @@ impl DiscordIpcClient {
 
         write_raw_frame(&mut *self.transport, 1, &frame)?;
         self.transport.flush()?;
-        let _ = read_frame(&mut *self.transport)?;
+        let (_, resp) = read_frame(&mut *self.transport)?;
+        log_if_discord_error("SET_ACTIVITY", &resp);
         Ok(())
     }
 
@@ -105,13 +106,22 @@ impl DiscordIpcClient {
 
         write_raw_frame(&mut *self.transport, 1, &frame)?;
         self.transport.flush()?;
-        let _ = read_frame(&mut *self.transport)?;
+        let (_, resp) = read_frame(&mut *self.transport)?;
+        log_if_discord_error("CLEAR_ACTIVITY", &resp);
         Ok(())
     }
 
     pub fn close(mut self) {
         let _ = write_raw_frame(&mut *self.transport, 2, "{}");
         let _ = self.transport.flush();
+    }
+}
+
+fn log_if_discord_error(command: &str, response: &str) {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(response) {
+        if value.get("evt").and_then(|v| v.as_str()) == Some("ERROR") {
+            tracing::warn!(command, response, "Discord IPC returned an error event");
+        }
     }
 }
 

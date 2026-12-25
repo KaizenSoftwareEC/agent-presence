@@ -9,6 +9,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "dirs",
+ "libc",
  "serde",
  "serde_json",
  "sysinfo",

@@ -3,6 +3,7 @@ mod daemon;
 mod detector;
 mod discord;
 mod domain;
+mod fsutil;
 
 use std::process::ExitCode;
 
@@ -197,9 +198,8 @@ fn cmd_status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn cmd_toggle_privacy() -> Result<(), Box<dyn std::error::Error>> {
-    let mut config = Config::load()?;
-    config.privacy_mode = !config.privacy_mode;
-    config.save()?;
+    let current = Config::load()?;
+    let config = Config::write_privacy_mode(&Config::config_file_path(), !current.privacy_mode)?;
     println!(
         "privacy_mode is now {}",
         if config.privacy_mode {
@@ -221,13 +221,7 @@ fn cmd_config(action: ConfigAction) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", toml::to_string_pretty(&config)?);
         }
         ConfigAction::SetClientId { id } => {
-            let trimmed = id.trim();
-            if trimmed.is_empty() {
-                return Err("client ID cannot be empty".into());
-            }
-            let mut config = Config::load()?;
-            config.client_id = Some(trimmed.to_string());
-            config.save()?;
+            Config::write_client_id(&Config::config_file_path(), &id)?;
             println!(
                 "Saved client_id to {}",
                 Config::config_file_path().display()

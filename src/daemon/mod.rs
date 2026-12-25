@@ -192,10 +192,10 @@ pub fn run_foreground() -> Result<(), DaemonError> {
     let agents_path = Config::agents_file_path();
     let mut config_mtime = file_mtime(&config_path);
     let mut agents_mtime = file_mtime(&agents_path);
-    let mut config = Config::load().unwrap_or_else(|err| {
-        warn!(error = %err, "failed to load config; using defaults");
-        Config::default()
-    });
+    let (mut config, mut config_error) = crate::config::initial_config_from(Config::load());
+    if let Some(ref err) = config_error {
+        warn!(error = %err, "failed to load config; using safe private defaults");
+    }
     let mut catalog = AgentCatalog::load_with_overrides(&agents_path).unwrap_or_else(|err| {
         warn!(error = %err, "failed to load custom agents.toml; using built-ins");
         AgentCatalog::builtin()
@@ -214,21 +214,26 @@ pub fn run_foreground() -> Result<(), DaemonError> {
         let current_config_mtime = file_mtime(&config_path);
         if current_config_mtime != config_mtime {
             config_mtime = current_config_mtime;
-            config = Config::load().unwrap_or_else(|err| {
-                warn!(error = %err, "failed to reload config; using defaults");
-                Config::default()
-            });
-            debug!("reloaded config.toml");
+            config_error = crate::config::apply_config_reload(&mut config, Config::load());
+            if let Some(ref err) = config_error {
+                warn!(error = %err, "failed to reload config; keeping previous valid config");
+            } else {
+                debug!("reloaded config.toml");
+            }
         }
 
         let current_agents_mtime = file_mtime(&agents_path);
         if current_agents_mtime != agents_mtime {
             agents_mtime = current_agents_mtime;
-            catalog = AgentCatalog::load_with_overrides(&agents_path).unwrap_or_else(|err| {
-                warn!(error = %err, "failed to reload custom agents.toml; using built-ins");
-                AgentCatalog::builtin()
-            });
-            debug!("reloaded agents.toml");
+            match AgentCatalog::load_with_overrides(&agents_path) {
+                Ok(loaded) => {
+                    catalog = loaded;
+                    debug!("reloaded agents.toml");
+                }
+                Err(err) => {
+                    warn!(error = %err, "failed to reload custom agents.toml; keeping previous catalog");
+                }
+            }
         }
 
         let snapshot = detector.detect(&catalog);

@@ -16,6 +16,7 @@ use crate::domain::catalog::AgentCatalog;
 use crate::domain::formatter::{format_activity, DiscordActivity};
 
 const MAX_BACKOFF_SECS: u64 = 60;
+const HEARTBEAT_INTERVAL_SECS: u64 = 60;
 
 #[derive(Debug, Error)]
 pub enum DaemonError {
@@ -192,6 +193,7 @@ pub fn run_foreground() -> Result<(), DaemonError> {
     let mut detector = AgentDetector::new();
     let mut client: Option<DiscordIpcClient> = None;
     let mut last_activity: Option<DiscordActivity> = None;
+    let mut last_sync_at: u64 = 0;
     let mut session_start: Option<u64> = None;
     let mut reconnect_backoff_secs: u64 = 2;
     let mut next_connect_attempt: u64 = 0;
@@ -238,6 +240,7 @@ pub fn run_foreground() -> Result<(), DaemonError> {
                     info!("connected to Discord IPC");
                     client = Some(connected);
                     last_activity = None;
+                    last_sync_at = 0;
                     reconnect_backoff_secs = 2;
                 }
                 Err(err) => {
@@ -249,7 +252,9 @@ pub fn run_foreground() -> Result<(), DaemonError> {
         }
 
         if let Some(ipc) = client.as_mut() {
-            if desired_activity != last_activity {
+            let needs_sync = desired_activity != last_activity
+                || now.saturating_sub(last_sync_at) >= HEARTBEAT_INTERVAL_SECS;
+            if needs_sync {
                 let result = match desired_activity {
                     Some(ref activity) => ipc.set_activity(activity),
                     None => ipc.clear_activity(),
@@ -259,11 +264,13 @@ pub fn run_foreground() -> Result<(), DaemonError> {
                     Ok(()) => {
                         debug!(?desired_activity, "updated Discord presence");
                         last_activity = desired_activity;
+                        last_sync_at = now;
                     }
                     Err(err) => {
                         warn!(error = %err, "lost Discord IPC connection; will reconnect");
                         client = None;
                         last_activity = None;
+                        last_sync_at = 0;
                         next_connect_attempt = now + reconnect_backoff_secs;
                         reconnect_backoff_secs = (reconnect_backoff_secs * 2).min(MAX_BACKOFF_SECS);
                     }

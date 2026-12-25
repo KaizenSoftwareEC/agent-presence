@@ -16,10 +16,12 @@ const MAX_FRAME_PAYLOAD_LEN: usize = 1024 * 1024; // 1 MiB safety limit.
 pub enum DiscordError {
     #[error("Discord desktop client is not running or IPC socket/pipe is unavailable")]
     NotRunning,
+    #[cfg(unix)]
     #[error(
         "WSL detected, but agent-presence.exe pipe bridge was not found next to the binary or in PATH"
     )]
     WslBridgeMissing,
+    #[cfg(not(windows))]
     #[error("pipe-bridge subcommand is only supported on Windows (invoked via WSL interop)")]
     BridgeUnsupported,
     #[error("Discord IPC payload exceeded maximum allowed size ({0} bytes)")]

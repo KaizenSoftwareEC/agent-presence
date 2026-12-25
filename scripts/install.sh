@@ -47,6 +47,12 @@ is_wsl() {
   [ -r /proc/version ] && grep -qi microsoft /proc/version
 }
 
+stop_existing_daemon() {
+  if [ -x "${INSTALL_DIR}/agent-presence" ]; then
+    "${INSTALL_DIR}/agent-presence" stop >/dev/null 2>&1 || true
+  fi
+}
+
 install_from_release() {
   target="$1"
   archive="agent-presence-${target}.tar.gz"
@@ -60,6 +66,7 @@ install_from_release() {
   fi
 
   tar -xzf "${tmp_dir}/${archive}" -C "$tmp_dir"
+  stop_existing_daemon
   mv "${tmp_dir}/agent-presence" "${INSTALL_DIR}/agent-presence"
   chmod +x "${INSTALL_DIR}/agent-presence"
 
@@ -94,6 +101,7 @@ install_from_source() {
   fi
 
   cargo build --release --manifest-path "${repo_root}/Cargo.toml"
+  stop_existing_daemon
   cp "${repo_root}/target/release/agent-presence" "${INSTALL_DIR}/agent-presence"
   chmod +x "${INSTALL_DIR}/agent-presence"
 }

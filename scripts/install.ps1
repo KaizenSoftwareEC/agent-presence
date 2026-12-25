@@ -18,8 +18,12 @@ try {
     Write-Host "Downloading $ZipName..."
     Invoke-WebRequest -Uri $Url -OutFile $ZipPath -UseBasicParsing
     Expand-Archive -Path $ZipPath -DestinationPath $TempDir -Force
-    Move-Item -Force -Path (Join-Path $TempDir "agent-presence.exe") -Destination (Join-Path $InstallDir "agent-presence.exe")
-    Write-Host "Installed agent-presence.exe to $InstallDir\agent-presence.exe"
+    $ExistingExe = Join-Path $InstallDir "agent-presence.exe"
+    if (Test-Path $ExistingExe) {
+        try { & $ExistingExe stop | Out-Null } catch {}
+    }
+    Move-Item -Force -Path (Join-Path $TempDir "agent-presence.exe") -Destination $ExistingExe
+    Write-Host "Installed agent-presence.exe to $ExistingExe"
 } catch {
     $RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..") -ErrorAction SilentlyContinue
     $Manifest = if ($RepoRoot) { Join-Path $RepoRoot "Cargo.toml" } else { $null }
@@ -32,8 +36,12 @@ try {
         throw "Prebuilt release unavailable and cargo is not installed."
     }
     cargo build --release --manifest-path $Manifest
-    Copy-Item -Force -Path (Join-Path $RepoRoot "target\release\agent-presence.exe") -Destination (Join-Path $InstallDir "agent-presence.exe")
-    Write-Host "Built and installed agent-presence.exe to $InstallDir\agent-presence.exe"
+    $ExistingExe = Join-Path $InstallDir "agent-presence.exe"
+    if (Test-Path $ExistingExe) {
+        try { & $ExistingExe stop | Out-Null } catch {}
+    }
+    Copy-Item -Force -Path (Join-Path $RepoRoot "target\release\agent-presence.exe") -Destination $ExistingExe
+    Write-Host "Built and installed agent-presence.exe to $ExistingExe"
 } finally {
     Remove-Item -Recurse -Force -Path $TempDir -ErrorAction SilentlyContinue
 }

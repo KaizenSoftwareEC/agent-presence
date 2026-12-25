@@ -6,7 +6,7 @@ use crate::discord::DiscordError;
 #[cfg(windows)]
 pub fn run_pipe_bridge() -> Result<(), DiscordError> {
     use std::fs::OpenOptions;
-    use std::io::{self, Read, Write};
+    use std::io::{self, Write};
 
     use crate::discord::{read_frame, write_raw_frame};
 

@@ -101,7 +101,7 @@ fn cmd_detect(json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load()?;
     let catalog = AgentCatalog::load_with_overrides(&Config::agents_file_path())?;
     let mut detector = AgentDetector::new();
-    let snapshot = detector.detect(&catalog);
+    let snapshot = detector.detect_warm(&catalog, std::time::Duration::from_millis(250));
 
     if json {
         println!("{}", serde_json::to_string_pretty(&snapshot)?);

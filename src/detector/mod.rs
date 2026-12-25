@@ -25,6 +25,18 @@ impl AgentDetector {
         }
     }
 
+    /// Performs two process refreshes separated by `sample_delay` so sysinfo's
+    /// interval-based CPU usage has a reference sample in one-shot CLI calls.
+    pub fn detect_warm(
+        &mut self,
+        catalog: &AgentCatalog,
+        sample_delay: std::time::Duration,
+    ) -> PresenceSnapshot {
+        let _ = self.detect(catalog);
+        std::thread::sleep(sample_delay);
+        self.detect(catalog)
+    }
+
     pub fn detect(&mut self, catalog: &AgentCatalog) -> PresenceSnapshot {
         let agents = self.process.detect(catalog);
         let primary_index = select_primary_index(&agents);
@@ -125,5 +137,19 @@ mod tests {
     #[test]
     fn returns_none_when_empty() {
         assert_eq!(select_primary_index(&[]), None);
+    }
+
+    #[test]
+    fn warm_detect_returns_sorted_snapshot_without_panic() {
+        let catalog = AgentCatalog::builtin();
+        let mut detector = AgentDetector::new();
+        let snap = detector.detect_warm(&catalog, std::time::Duration::from_millis(2));
+        let pids: Vec<u32> = snap.agents.iter().map(|a| a.pid).collect();
+        let mut sorted = pids.clone();
+        sorted.sort_unstable();
+        assert_eq!(
+            pids, sorted,
+            "snapshot agents must be ordered deterministically by pid"
+        );
     }
 }

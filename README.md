@@ -18,7 +18,8 @@ Works globally in **any** terminal, multiplexer, or editor (tmux, Zellij, Ghostt
 - Amp (`amp`)
 - Grok CLI (`grok`)
 - Qwen Code (`qwen`)
-- Cursor Agent (`cursor-agent`)
+- Cursor (`cursor`, `cursor-agent`)
+- Windsurf (`windsurf`)
 - Cline (`cline`)
 
 Need another agent? Add it to `agents.toml` — no recompilation required. See [`agents.example.toml`](agents.example.toml).
@@ -68,7 +69,7 @@ Or set `AGENT_PRESENCE_CLIENT_ID` / `DISCORD_CLIENT_ID` in your environment.
 
 Upload art assets in your Discord application matching these keys:
 
-- Agent icons: `agy`, `claude`, `opencode`, `codex`, `pi`, `kimi`, `gemini`, `aider`, `goose`, `amp`, `grok`, `qwen`, `cursor-agent`, `cline`
+- Agent icons: `agy`, `claude`, `opencode`, `codex`, `pi`, `kimi`, `gemini`, `aider`, `goose`, `amp`, `grok`, `qwen`, `cursor-agent`, `windsurf`, `cline`
 - Status badges: `status-working`, `status-idle`
 
 ## WSL Support (Zero `npiperelay` / `socat`)

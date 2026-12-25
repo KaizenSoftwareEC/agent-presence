@@ -50,6 +50,10 @@ impl ProcessDetector {
                 .map(|arg| arg.to_string_lossy().into_owned())
                 .collect();
 
+            if is_electron_helper(&cmdline) {
+                continue;
+            }
+
             let Some(rule) = catalog.match_process(&name, &cmdline) else {
                 continue;
             };
@@ -75,5 +79,34 @@ impl ProcessDetector {
         }
 
         results
+    }
+}
+
+fn is_electron_helper(cmdline: &[String]) -> bool {
+    cmdline
+        .iter()
+        .any(|arg| arg.starts_with("--type=") || arg == "--crashpad-handler")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_electron_helper_processes() {
+        assert!(is_electron_helper(&[
+            "cursor".into(),
+            "--type=renderer".into(),
+            "--lang=en-US".into(),
+        ]));
+        assert!(is_electron_helper(&[
+            "windsurf".into(),
+            "--crashpad-handler".into(),
+        ]));
+        assert!(!is_electron_helper(&[
+            "cursor".into(),
+            "/home/user/project".into(),
+        ]));
+        assert!(!is_electron_helper(&[]));
     }
 }

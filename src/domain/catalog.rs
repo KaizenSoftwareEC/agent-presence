@@ -135,10 +135,17 @@ impl AgentCatalog {
             },
             AgentRule {
                 id: "cursor-agent".into(),
-                display_name: "Cursor Agent".into(),
+                display_name: "Cursor".into(),
                 asset_key: "cursor-agent".into(),
-                process_names: vec!["cursor-agent".into()],
-                cmdline_tokens: vec!["cursor-agent".into()],
+                process_names: vec!["cursor-agent".into(), "cursor".into()],
+                cmdline_tokens: vec!["cursor-agent".into(), "cursor".into()],
+            },
+            AgentRule {
+                id: "windsurf".into(),
+                display_name: "Windsurf".into(),
+                asset_key: "windsurf".into(),
+                process_names: vec!["windsurf".into()],
+                cmdline_tokens: vec!["windsurf".into()],
             },
             AgentRule {
                 id: "cline".into(),
@@ -306,6 +313,28 @@ mod tests {
                 .match_process("kimi.exe", &[])
                 .map(|r| r.id.as_str()),
             Some("kimi")
+        );
+        assert_eq!(
+            catalog.match_process("cursor", &[]).map(|r| r.id.as_str()),
+            Some("cursor-agent")
+        );
+        assert_eq!(
+            catalog
+                .match_process("Cursor.exe", &[])
+                .map(|r| r.id.as_str()),
+            Some("cursor-agent")
+        );
+        assert_eq!(
+            catalog
+                .match_process("windsurf", &[])
+                .map(|r| r.id.as_str()),
+            Some("windsurf")
+        );
+        assert_eq!(
+            catalog
+                .match_process("Windsurf.exe", &[])
+                .map(|r| r.id.as_str()),
+            Some("windsurf")
         );
     }
 

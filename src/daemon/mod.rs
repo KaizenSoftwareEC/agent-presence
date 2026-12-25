@@ -204,9 +204,35 @@ fn refresh_target(sys: &mut System, pid: u32) {
 }
 
 fn is_process_alive_in(sys: &mut System, pid: u32) -> bool {
-    refresh_target(sys, pid);
-    sys.process(Pid::from_u32(pid))
-        .is_some_and(|p| p.status() != ProcessStatus::Zombie)
+    #[cfg(target_os = "macos")]
+    {
+        let _ = sys;
+        is_macos_process_running(pid)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        refresh_target(sys, pid);
+        sys.process(Pid::from_u32(pid))
+            .is_some_and(|p| p.status() != ProcessStatus::Zombie)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn is_macos_process_running(pid: u32) -> bool {
+    // sysinfo's thread-info query fails on macOS zombies and falls back to treating
+    // them as alive when check_if_alive is false; query BSD process status directly.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::c_int,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            size,
+        )
+    };
+    written == size && info.pbi_status != libc::SZOMB
 }
 
 fn is_matching_daemon_process(
@@ -226,12 +252,13 @@ fn is_matching_daemon_process(
 }
 
 fn verified_daemon_alive(sys: &mut System, info: &PidFileInfo) -> bool {
+    if !is_process_alive_in(sys, info.pid) {
+        return false;
+    }
     refresh_target(sys, info.pid);
-    sys.process(Pid::from_u32(info.pid))
-        .filter(|p| p.status() != ProcessStatus::Zombie)
-        .is_some_and(|p| {
-            is_matching_daemon_process(&p.name().to_string_lossy(), p.start_time(), info.start_time)
-        })
+    sys.process(Pid::from_u32(info.pid)).is_some_and(|p| {
+        is_matching_daemon_process(&p.name().to_string_lossy(), p.start_time(), info.start_time)
+    })
 }
 
 fn cleanup_stale_legacy_pid_file(sys: &mut System) {
@@ -662,5 +689,33 @@ mod tests {
         };
         write_pid_file_to(&path, &info).unwrap();
         assert_eq!(read_pid_info_from(&path), Some(info));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminated_unreaped_child_is_not_considered_running() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let mut sys = System::new();
+        assert!(is_process_alive_in(&mut sys, pid));
+
+        // Safety: sending SIGKILL to our own spawned child PID to turn it into a zombie until reaped.
+        unsafe {
+            libc::kill(pid as libc::c_int, libc::SIGKILL);
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < deadline && is_process_alive_in(&mut sys, pid) {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(
+            !is_process_alive_in(&mut sys, pid),
+            "terminated child must not be reported running even before parent reaps it"
+        );
+        let status = child.wait().unwrap();
+        assert!(!status.success());
+        assert!(!is_process_alive_in(&mut sys, pid));
     }
 }

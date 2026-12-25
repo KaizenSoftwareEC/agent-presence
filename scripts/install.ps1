@@ -49,3 +49,21 @@ try {
 if (-not ($env:PATH.Split(';') -contains $InstallDir)) {
     Write-Host "Note: add $InstallDir to your PATH to run 'agent-presence' from anywhere."
 }
+
+$InstalledExe = Join-Path $InstallDir "agent-presence.exe"
+if ($env:AGENT_PRESENCE_NO_AUTOSTART -eq "1") {
+    Write-Host "Skipping autostart setup (AGENT_PRESENCE_NO_AUTOSTART=1)."
+} else {
+    $StartupDir = [Environment]::GetFolderPath('Startup')
+    $ShortcutPath = Join-Path $StartupDir "agent-presence.lnk"
+    $Shell = New-Object -ComObject WScript.Shell
+    $Shortcut = $Shell.CreateShortcut($ShortcutPath)
+    $Shortcut.TargetPath = $InstalledExe
+    $Shortcut.Arguments = "start"
+    $Shortcut.WindowStyle = 7
+    $Shortcut.Save()
+    Write-Host "Configured autostart shortcut at $ShortcutPath"
+}
+
+try { & $InstalledExe start | Out-Null } catch {}
+Write-Host "agent-presence daemon started."

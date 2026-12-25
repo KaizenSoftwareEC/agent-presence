@@ -26,6 +26,8 @@ Need another agent? Add it to `agents.toml` — no recompilation required. See [
 
 ## Installation
 
+Both installers automatically start the daemon and configure autostart (shell profile on Unix/WSL, Startup shortcut on Windows). Set `AGENT_PRESENCE_NO_AUTOSTART=1` to skip autostart configuration.
+
 ### Linux / macOS / WSL
 
 ```bash

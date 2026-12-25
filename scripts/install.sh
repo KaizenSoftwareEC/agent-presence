@@ -106,6 +106,33 @@ install_from_source() {
   chmod +x "${INSTALL_DIR}/agent-presence"
 }
 
+configure_autostart() {
+  if [ "${AGENT_PRESENCE_NO_AUTOSTART:-0}" = "1" ]; then
+    echo "Skipping autostart setup (AGENT_PRESENCE_NO_AUTOSTART=1)."
+    return 0
+  fi
+
+  marker="# agent-presence autostart"
+  targets=""
+  [ -f "$HOME/.bashrc" ] && targets="$targets $HOME/.bashrc"
+  [ -f "$HOME/.zshrc" ] && targets="$targets $HOME/.zshrc"
+  if [ -z "$targets" ]; then
+    targets="$HOME/.profile"
+  fi
+
+  for rc_file in $targets; do
+    if [ -f "$rc_file" ] && grep -Fq "$marker" "$rc_file"; then
+      echo "Autostart already configured in ${rc_file}"
+      continue
+    fi
+    {
+      printf '\n%s\n' "$marker"
+      printf '[ -x "%s/agent-presence" ] && "%s/agent-presence" start >/dev/null 2>&1\n' "$INSTALL_DIR" "$INSTALL_DIR"
+    } >> "$rc_file"
+    echo "Configured autostart in ${rc_file}"
+  done
+}
+
 TARGET="$(detect_target)"
 if ! install_from_release "$TARGET"; then
   install_from_source
@@ -116,3 +143,7 @@ case ":${PATH}:" in
   *":${INSTALL_DIR}:"*) ;;
   *) echo "Note: add ${INSTALL_DIR} to your PATH to run 'agent-presence' from anywhere." ;;
 esac
+
+configure_autostart
+"${INSTALL_DIR}/agent-presence" start >/dev/null 2>&1 || true
+echo "agent-presence daemon started."

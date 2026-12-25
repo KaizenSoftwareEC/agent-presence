@@ -107,10 +107,21 @@ fn resolve_display_project(primary: &DetectedAgent, config: &Config) -> Option<S
         .any(|hidden| hidden.trim().eq_ignore_ascii_case(raw));
 
     if is_hidden {
-        Some(PRIVATE_PROJECT_LABEL.to_string())
-    } else {
-        Some(raw.to_string())
+        return Some(PRIVATE_PROJECT_LABEL.to_string());
     }
+
+    if config.show_branch {
+        if let Some(branch) = primary
+            .branch
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(format!("{raw} ({branch})"));
+        }
+    }
+
+    Some(raw.to_string())
 }
 
 fn distinct_agent_names(agents: &[DetectedAgent], primary: &DetectedAgent) -> String {
@@ -158,6 +169,7 @@ mod tests {
             asset_key: id.into(),
             status,
             project: project.map(Into::into),
+            branch: None,
             cwd: None,
             pid: 100,
             activity_score: 0,
@@ -240,6 +252,47 @@ mod tests {
         };
         assert_eq!(
             format_activity(&snapshot, &hidden_cfg, 1).unwrap().state,
+            "in a private project"
+        );
+    }
+
+    #[test]
+    fn displays_branch_unless_disabled_or_private() {
+        let mut agent = sample_agent(
+            "agy",
+            "Antigravity",
+            AgentStatus::Working,
+            Some("agent-presence"),
+        );
+        agent.branch = Some("main".into());
+        let snapshot = PresenceSnapshot {
+            agents: vec![agent],
+            primary_index: Some(0),
+            timestamp: 100,
+        };
+
+        assert_eq!(
+            format_activity(&snapshot, &Config::default(), 1)
+                .unwrap()
+                .state,
+            "in agent-presence (main)"
+        );
+
+        let no_branch_cfg = Config {
+            show_branch: false,
+            ..Config::default()
+        };
+        assert_eq!(
+            format_activity(&snapshot, &no_branch_cfg, 1).unwrap().state,
+            "in agent-presence"
+        );
+
+        let privacy_cfg = Config {
+            privacy_mode: true,
+            ..Config::default()
+        };
+        assert_eq!(
+            format_activity(&snapshot, &privacy_cfg, 1).unwrap().state,
             "in a private project"
         );
     }

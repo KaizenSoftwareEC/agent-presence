@@ -117,7 +117,11 @@ fn cmd_detect(json: bool) -> Result<(), Box<dyn std::error::Error>> {
         } else {
             " "
         };
-        let project = agent.project.as_deref().unwrap_or("-");
+        let project = match (agent.project.as_deref(), agent.branch.as_deref()) {
+            (Some(p), Some(b)) => format!("{p} ({b})"),
+            (Some(p), None) => p.to_string(),
+            _ => "-".to_string(),
+        };
         println!(
             " [{marker}] {} (pid {}) - {} | project: {}",
             agent.display_name,

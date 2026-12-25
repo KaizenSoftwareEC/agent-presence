@@ -38,6 +38,7 @@ pub struct Config {
     pub poll_interval_secs: u64,
     pub privacy_mode: bool,
     pub hidden_projects: Vec<String>,
+    pub show_branch: bool,
     pub show_elapsed: bool,
     pub hide_when_idle: bool,
 }
@@ -49,6 +50,7 @@ impl Default for Config {
             poll_interval_secs: 5,
             privacy_mode: false,
             hidden_projects: Vec::new(),
+            show_branch: true,
             show_elapsed: true,
             hide_when_idle: false,
         }
@@ -169,6 +171,7 @@ mod tests {
         let cfg = Config::default();
         assert_eq!(cfg.poll_interval_secs, 5);
         assert!(!cfg.privacy_mode);
+        assert!(cfg.show_branch);
         assert!(cfg.show_elapsed);
         assert!(!cfg.hide_when_idle);
         assert!(cfg.hidden_projects.is_empty());
@@ -183,6 +186,7 @@ mod tests {
             poll_interval_secs: 3,
             privacy_mode: true,
             hidden_projects: vec!["private-repo".into()],
+            show_branch: false,
             show_elapsed: false,
             hide_when_idle: true,
         };

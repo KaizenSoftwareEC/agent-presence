@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
-use crate::detector::git::resolve_project_name;
+use crate::detector::git::resolve_git_info;
 use crate::domain::agent::{AgentStatus, DetectedAgent};
 use crate::domain::catalog::AgentCatalog;
 
@@ -135,14 +135,15 @@ impl ProcessDetector {
 
             let cwd_path = self.system.process(pid).and_then(|p| p.cwd());
             let cwd = cwd_path.map(|p| p.display().to_string());
-            let project = cwd_path.and_then(resolve_project_name);
+            let git_info = cwd_path.map(resolve_git_info).unwrap_or_default();
 
             results.push(DetectedAgent {
                 id,
                 display_name,
                 asset_key,
                 status,
-                project,
+                project: git_info.project,
+                branch: git_info.branch,
                 cwd,
                 pid: pid_u32,
                 activity_score,

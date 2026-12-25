@@ -85,6 +85,7 @@ mod tests {
             asset_key: id.into(),
             status,
             project: None,
+            branch: None,
             cwd: None,
             pid,
             activity_score,

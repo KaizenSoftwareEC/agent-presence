@@ -118,6 +118,7 @@ agent-presence config show
 
 - Toggle live masking anytime: `agent-presence toggle-privacy` (changes take effect on the next poll without restarting).
 - Hide specific repositories via `hidden_projects = ["secret-repo"]` in `config.toml`.
+- Active Git branch is displayed automatically (e.g. `in agent-presence (main)`) and hidden when privacy mode is enabled; disable it with `show_branch = false`.
 - See [`config.example.toml`](config.example.toml) for all options.
 
 ## License

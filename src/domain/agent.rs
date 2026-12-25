@@ -34,6 +34,7 @@ pub struct DetectedAgent {
     pub asset_key: String,
     pub status: AgentStatus,
     pub project: Option<String>,
+    pub branch: Option<String>,
     pub cwd: Option<String>,
     pub pid: u32,
     #[serde(skip)]

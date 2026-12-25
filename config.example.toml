@@ -14,6 +14,9 @@ privacy_mode = false
 # Mask specific project names (case-insensitive).
 hidden_projects = []
 
+# Show active Git branch alongside the project name (hidden in privacy mode).
+show_branch = true
+
 # Show elapsed timer in Discord Rich Presence.
 show_elapsed = true
 

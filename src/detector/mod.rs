@@ -1,6 +1,7 @@
 pub mod git;
 pub mod process;
 
+use std::cmp::Reverse;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::detector::process::ProcessDetector;
@@ -36,14 +37,26 @@ impl AgentDetector {
     }
 }
 
-/// Selects the primary agent index, preferring the first `Working` agent,
-/// otherwise falling back to the first detected agent.
+/// Selects the primary agent index, prioritizing:
+/// 1. Working agents over idle ones
+/// 2. Live CPU activity over grace-window-only agents
+/// 3. Higher combined CPU score (self + active children)
+/// 4. Most recent activity timestamp (smallest age in seconds)
+/// 5. Newest process start time (most recently opened tab/agent)
 pub fn select_primary_index(agents: &[DetectedAgent]) -> Option<usize> {
-    if agents.is_empty() {
-        return None;
-    }
-
-    agents.iter().position(|a| a.status.is_active()).or(Some(0))
+    agents
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, a)| {
+            (
+                a.status.is_active(),
+                a.activity_score > 0,
+                a.activity_score,
+                Reverse(a.last_active_age_secs.unwrap_or(u64::MAX)),
+                a.start_time,
+            )
+        })
+        .map(|(idx, _)| idx)
 }
 
 fn unix_timestamp_secs() -> u64 {
@@ -58,7 +71,14 @@ mod tests {
     use super::*;
     use crate::domain::agent::AgentStatus;
 
-    fn mk(id: &str, status: AgentStatus, pid: u32) -> DetectedAgent {
+    fn mk(
+        id: &str,
+        status: AgentStatus,
+        pid: u32,
+        activity_score: u32,
+        last_active_age_secs: Option<u64>,
+        start_time: u64,
+    ) -> DetectedAgent {
         DetectedAgent {
             id: id.into(),
             display_name: id.into(),
@@ -67,26 +87,38 @@ mod tests {
             project: None,
             cwd: None,
             pid,
+            activity_score,
+            last_active_age_secs,
+            start_time,
         }
     }
 
     #[test]
-    fn selects_first_working_agent() {
+    fn prefers_working_agent_with_highest_live_cpu() {
         let agents = vec![
-            mk("claude", AgentStatus::Idle, 1),
-            mk("agy", AgentStatus::Working, 2),
-            mk("opencode", AgentStatus::Working, 3),
+            mk("agy", AgentStatus::Working, 1, 12, Some(0), 100),
+            mk("claude", AgentStatus::Working, 2, 48, Some(0), 90),
+            mk("opencode", AgentStatus::Idle, 3, 0, None, 200),
         ];
         assert_eq!(select_primary_index(&agents), Some(1));
     }
 
     #[test]
-    fn falls_back_to_first_agent_when_all_idle() {
+    fn prefers_most_recently_active_in_grace_window() {
         let agents = vec![
-            mk("claude", AgentStatus::Idle, 1),
-            mk("codex", AgentStatus::Idle, 2),
+            mk("agy", AgentStatus::Working, 1, 0, Some(40), 100),
+            mk("opencode", AgentStatus::Working, 2, 0, Some(5), 90),
         ];
-        assert_eq!(select_primary_index(&agents), Some(0));
+        assert_eq!(select_primary_index(&agents), Some(1));
+    }
+
+    #[test]
+    fn prefers_newest_agent_when_all_never_active() {
+        let agents = vec![
+            mk("agy", AgentStatus::Idle, 1, 0, None, 1000),
+            mk("codex", AgentStatus::Idle, 2, 0, None, 5000),
+        ];
+        assert_eq!(select_primary_index(&agents), Some(1));
     }
 
     #[test]

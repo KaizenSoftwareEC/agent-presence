@@ -160,6 +160,9 @@ mod tests {
             project: project.map(Into::into),
             cwd: None,
             pid: 100,
+            activity_score: 0,
+            last_active_age_secs: None,
+            start_time: 0,
         }
     }
 

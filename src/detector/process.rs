@@ -41,8 +41,8 @@ impl ProcessDetector {
             .refresh_processes_specifics(ProcessesToUpdate::All, true, pass1);
 
         let self_pid = std::process::id();
-        let mut parent_with_active_child: HashSet<u32> = HashSet::new();
-        let mut matched_entries: Vec<(Pid, u32, String, String, String, f32)> = Vec::new();
+        let mut child_cpu_by_parent: HashMap<u32, f32> = HashMap::new();
+        let mut matched_entries: Vec<(Pid, u32, String, String, String, f32, u64)> = Vec::new();
 
         for (pid, process) in self.system.processes() {
             if process.thread_kind().is_some() {
@@ -63,10 +63,22 @@ impl ProcessDetector {
                 continue;
             }
 
-            // Track parents that currently have a non-thread, non-Electron-helper child running
-            // (e.g. an AI agent executing cargo, npm, git, or pytest).
-            if let Some(parent_pid) = process.parent() {
-                parent_with_active_child.insert(parent_pid.as_u32());
+            let cpu_usage = process.cpu_usage();
+            // Credit CPU only from genuinely active children (ignoring idle MCP servers at 0.0%).
+            // Walk up to 2 hops so `agent -> sh -> cargo` still credits the agent.
+            if cpu_usage > CPU_WORKING_THRESHOLD {
+                if let Some(parent_pid) = process.parent() {
+                    *child_cpu_by_parent
+                        .entry(parent_pid.as_u32())
+                        .or_insert(0.0) += cpu_usage;
+                    if let Some(grandparent_pid) =
+                        self.system.process(parent_pid).and_then(|p| p.parent())
+                    {
+                        *child_cpu_by_parent
+                            .entry(grandparent_pid.as_u32())
+                            .or_insert(0.0) += cpu_usage;
+                    }
+                }
             }
 
             let name = process.name().to_string_lossy();
@@ -80,7 +92,8 @@ impl ProcessDetector {
                 rule.id.clone(),
                 rule.display_name.clone(),
                 rule.asset_key.clone(),
-                process.cpu_usage(),
+                cpu_usage,
+                process.start_time(),
             ));
         }
 
@@ -101,19 +114,24 @@ impl ProcessDetector {
             .retain(|pid, _| active_pid_set.contains(pid));
 
         let mut results = Vec::with_capacity(matched_entries.len());
-        for (pid, pid_u32, id, display_name, asset_key, cpu_usage) in matched_entries {
-            let has_child = parent_with_active_child.contains(&pid_u32);
-            let active_now = cpu_usage > CPU_WORKING_THRESHOLD || has_child;
+        for (pid, pid_u32, id, display_name, asset_key, self_cpu, start_time) in matched_entries {
+            let child_cpu = child_cpu_by_parent.get(&pid_u32).copied().unwrap_or(0.0);
+            let total_cpu = self_cpu + child_cpu;
+            let active_now = total_cpu > CPU_WORKING_THRESHOLD;
 
             if active_now {
                 self.last_active.insert(pid_u32, now);
             }
 
-            let status = resolve_status(
-                self.last_active.get(&pid_u32).copied(),
-                now,
-                WORKING_GRACE_WINDOW,
-            );
+            let last_ts = self.last_active.get(&pid_u32).copied();
+            let status = resolve_status(last_ts, now, WORKING_GRACE_WINDOW);
+            let last_active_age_secs =
+                last_ts.map(|ts| now.saturating_duration_since(ts).as_secs());
+            let activity_score = if active_now {
+                (total_cpu * 10.0).round() as u32
+            } else {
+                0
+            };
 
             let cwd_path = self.system.process(pid).and_then(|p| p.cwd());
             let cwd = cwd_path.map(|p| p.display().to_string());
@@ -127,6 +145,9 @@ impl ProcessDetector {
                 project,
                 cwd,
                 pid: pid_u32,
+                activity_score,
+                last_active_age_secs,
+                start_time,
             });
         }
 

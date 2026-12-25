@@ -1,0 +1,11 @@
+# Place this file as `agents.toml` inside the directory returned by:
+#   dirname "$(agent-presence config path)"
+#
+# Rules here override built-in entries with the same `id`, or add new AI agents.
+
+[[agents]]
+id = "my-agent"
+display_name = "My Custom Agent"
+asset_key = "my-agent"
+process_names = ["my-agent"]
+cmdline_tokens = ["my-agent"]

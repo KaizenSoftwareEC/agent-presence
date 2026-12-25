@@ -1,0 +1,307 @@
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use thiserror::Error;
+use tracing::{debug, info, warn};
+
+use crate::config::Config;
+use crate::detector::CompositeDetector;
+use crate::discord::DiscordIpcClient;
+use crate::domain::catalog::AgentCatalog;
+use crate::domain::formatter::{format_activity, DiscordActivity};
+
+const MAX_BACKOFF_SECS: u64 = 60;
+const HERDR_EXIT_MISS_LIMIT: u32 = 3;
+
+#[derive(Debug, Error)]
+pub enum DaemonError {
+    #[error("failed to manage PID file at {path}: {source}")]
+    PidFile {
+        path: String,
+        source: std::io::Error,
+    },
+    #[error("failed to install signal handler: {0}")]
+    Signal(#[from] ctrlc::Error),
+    #[error("failed to spawn detached daemon: {0}")]
+    Spawn(std::io::Error),
+    #[error("failed to resolve current executable path: {0}")]
+    CurrentExe(std::io::Error),
+    #[error("daemon process {0} did not terminate cleanly")]
+    StopFailed(u32),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DaemonStatus {
+    pub running: bool,
+    pub pid: Option<u32>,
+    pub config_path: String,
+    pub pid_path: String,
+    pub client_id_configured: bool,
+    pub privacy_mode: bool,
+}
+
+struct PidGuard {
+    path: PathBuf,
+}
+
+impl PidGuard {
+    fn acquire(path: PathBuf) -> Result<Self, DaemonError> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|source| DaemonError::PidFile {
+                path: parent.display().to_string(),
+                source,
+            })?;
+        }
+        std::fs::write(&path, std::process::id().to_string()).map_err(|source| {
+            DaemonError::PidFile {
+                path: path.display().to_string(),
+                source,
+            }
+        })?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for PidGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+pub fn read_pid() -> Option<u32> {
+    let raw = std::fs::read_to_string(Config::pid_file_path()).ok()?;
+    raw.trim().parse::<u32>().ok()
+}
+
+pub fn is_pid_alive(pid: u32) -> bool {
+    let mut sys = System::new();
+    let target = Pid::from_u32(pid);
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[target]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    sys.process(target).is_some()
+}
+
+pub fn status() -> DaemonStatus {
+    let pid = read_pid().filter(|&p| is_pid_alive(p));
+    let config = Config::load().unwrap_or_default();
+
+    DaemonStatus {
+        running: pid.is_some(),
+        pid,
+        config_path: Config::config_file_path().display().to_string(),
+        pid_path: Config::pid_file_path().display().to_string(),
+        client_id_configured: config.effective_client_id().is_some(),
+        privacy_mode: config.privacy_mode,
+    }
+}
+
+pub fn start_detached(herdr_managed: bool) -> Result<Option<u32>, DaemonError> {
+    if let Some(existing) = read_pid().filter(|&p| is_pid_alive(p)) {
+        info!(pid = existing, "agent-presence daemon is already running");
+        return Ok(None);
+    }
+
+    let exe = std::env::current_exe().map_err(DaemonError::CurrentExe)?;
+    let mut cmd = Command::new(exe);
+    cmd.arg("run");
+    if herdr_managed {
+        cmd.arg("--herdr-managed");
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+    }
+
+    let child = cmd.spawn().map_err(DaemonError::Spawn)?;
+    Ok(Some(child.id()))
+}
+
+pub fn stop_daemon() -> Result<bool, DaemonError> {
+    let pid_path = Config::pid_file_path();
+    let Some(pid) = read_pid() else {
+        let _ = std::fs::remove_file(&pid_path);
+        return Ok(false);
+    };
+
+    if !is_pid_alive(pid) {
+        let _ = std::fs::remove_file(&pid_path);
+        return Ok(false);
+    }
+
+    let mut sys = System::new();
+    let target = Pid::from_u32(pid);
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[target]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    if let Some(proc_handle) = sys.process(target) {
+        if !proc_handle.kill() {
+            return Err(DaemonError::StopFailed(pid));
+        }
+    }
+
+    // Give the OS a short window to reap the terminated process.
+    for _ in 0..20 {
+        if !is_pid_alive(pid) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    let _ = std::fs::remove_file(&pid_path);
+    Ok(true)
+}
+
+pub fn run_foreground(herdr_managed: bool) -> Result<(), DaemonError> {
+    let running = Arc::new(AtomicBool::new(true));
+    let running_signal = Arc::clone(&running);
+    ctrlc::set_handler(move || {
+        running_signal.store(false, Ordering::SeqCst);
+    })?;
+
+    let _pid_guard = PidGuard::acquire(Config::pid_file_path())?;
+    info!(
+        pid = std::process::id(),
+        herdr_managed, "agent-presence daemon started"
+    );
+
+    let mut detector = CompositeDetector::new();
+    let mut client: Option<DiscordIpcClient> = None;
+    let mut last_activity: Option<DiscordActivity> = None;
+    let mut session_start: Option<u64> = None;
+    let mut reconnect_backoff_secs: u64 = 2;
+    let mut next_connect_attempt: u64 = 0;
+    let mut herdr_miss_count: u32 = 0;
+    let mut warned_missing_client_id = false;
+
+    while running.load(Ordering::SeqCst) {
+        let config = Config::load().unwrap_or_else(|err| {
+            warn!(error = %err, "failed to load config; using defaults");
+            Config::default()
+        });
+        let catalog = AgentCatalog::load_with_overrides(&Config::agents_file_path())
+            .unwrap_or_else(|err| {
+                warn!(error = %err, "failed to load custom agents.toml; using built-ins");
+                AgentCatalog::builtin()
+            });
+
+        let snapshot = detector.detect(&catalog, config.prefer_herdr);
+
+        if herdr_managed {
+            if snapshot.herdr_active {
+                herdr_miss_count = 0;
+            } else {
+                herdr_miss_count += 1;
+                if herdr_miss_count >= HERDR_EXIT_MISS_LIMIT {
+                    info!("Herdr server disappeared; exiting herdr-managed daemon");
+                    break;
+                }
+            }
+        }
+
+        let now = now_secs();
+        if snapshot.agents.is_empty() {
+            session_start = None;
+        } else if session_start.is_none() {
+            session_start = Some(now);
+        }
+
+        let desired_activity = format_activity(&snapshot, &config, session_start.unwrap_or(now));
+
+        let client_id = config.effective_client_id();
+        let Some(client_id) = client_id else {
+            if !warned_missing_client_id {
+                warn!(
+                    "no Discord Application ID configured; run `agent-presence config set-client-id <ID>` or set DISCORD_CLIENT_ID"
+                );
+                warned_missing_client_id = true;
+            }
+            sleep_interruptible(&running, Duration::from_secs(config.poll_interval_secs));
+            continue;
+        };
+        warned_missing_client_id = false;
+
+        if client.is_none() && now >= next_connect_attempt {
+            match DiscordIpcClient::connect(&client_id) {
+                Ok(connected) => {
+                    info!("connected to Discord IPC");
+                    client = Some(connected);
+                    last_activity = None;
+                    reconnect_backoff_secs = 2;
+                }
+                Err(err) => {
+                    debug!(error = %err, backoff = reconnect_backoff_secs, "Discord IPC unavailable");
+                    next_connect_attempt = now + reconnect_backoff_secs;
+                    reconnect_backoff_secs = (reconnect_backoff_secs * 2).min(MAX_BACKOFF_SECS);
+                }
+            }
+        }
+
+        if let Some(ipc) = client.as_mut() {
+            if desired_activity != last_activity {
+                let result = match desired_activity {
+                    Some(ref activity) => ipc.set_activity(activity),
+                    None => ipc.clear_activity(),
+                };
+
+                match result {
+                    Ok(()) => {
+                        debug!(?desired_activity, "updated Discord presence");
+                        last_activity = desired_activity;
+                    }
+                    Err(err) => {
+                        warn!(error = %err, "lost Discord IPC connection; will reconnect");
+                        client = None;
+                        last_activity = None;
+                        next_connect_attempt = now + reconnect_backoff_secs;
+                        reconnect_backoff_secs = (reconnect_backoff_secs * 2).min(MAX_BACKOFF_SECS);
+                    }
+                }
+            }
+        }
+
+        sleep_interruptible(&running, Duration::from_secs(config.poll_interval_secs));
+    }
+
+    if let Some(mut ipc) = client {
+        let _ = ipc.clear_activity();
+        ipc.close();
+    }
+
+    info!("agent-presence daemon stopped");
+    Ok(())
+}
+
+fn sleep_interruptible(running: &AtomicBool, duration: Duration) {
+    let step = Duration::from_millis(200);
+    let mut elapsed = Duration::ZERO;
+    while elapsed < duration && running.load(Ordering::SeqCst) {
+        let remaining = duration.saturating_sub(elapsed);
+        let chunk = remaining.min(step);
+        std::thread::sleep(chunk);
+        elapsed += chunk;
+    }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}

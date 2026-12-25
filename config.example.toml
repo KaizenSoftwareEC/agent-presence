@@ -1,0 +1,24 @@
+# Copy this file to the path printed by `agent-presence config path`
+# (or leave it absent to use defaults).
+
+# Optional override for the Discord Application ID.
+# Can also be set via AGENT_PRESENCE_CLIENT_ID or DISCORD_CLIENT_ID.
+# client_id = "123456789012345678"
+
+# Polling interval in seconds.
+poll_interval_secs = 5
+
+# Hide all project names in Discord ("in a private project").
+privacy_mode = false
+
+# Mask specific project names (case-insensitive).
+hidden_projects = []
+
+# Show elapsed timer in Discord Rich Presence.
+show_elapsed = true
+
+# Enrich status using Herdr (`working`/`idle`/`blocked`, focused workspace) when running.
+prefer_herdr = true
+
+# Clear Discord presence when no detected agent is actively working or blocked.
+hide_when_idle = false

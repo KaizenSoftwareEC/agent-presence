@@ -17,6 +17,7 @@ use crate::detector::AgentDetector;
 use crate::discord::worker::DiscordWorker;
 use crate::domain::catalog::AgentCatalog;
 use crate::domain::formatter::format_activity;
+use crate::domain::session::SessionTimer;
 use crate::fsutil;
 const GRACEFUL_STOP_TIMEOUT: Duration = Duration::from_secs(3);
 const STARTUP_READY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -457,7 +458,7 @@ pub fn run_foreground() -> Result<(), DaemonError> {
     let mut detector = AgentDetector::new();
     let mut worker: Option<DiscordWorker> = None;
     let mut active_client_id: Option<String> = None;
-    let mut session_start: Option<u64> = None;
+    let mut session_timer = SessionTimer::default();
     let mut warned_missing_client_id = false;
     let daemon_pid = std::process::id();
     let daemon_started_at = now_secs();
@@ -494,13 +495,8 @@ pub fn run_foreground() -> Result<(), DaemonError> {
         let snapshot = detector.detect(&catalog);
 
         let now = now_secs();
-        if snapshot.agents.is_empty() {
-            session_start = None;
-        } else if session_start.is_none() {
-            session_start = Some(now);
-        }
-
-        let desired_activity = format_activity(&snapshot, &config, session_start.unwrap_or(now));
+        let session_start = session_timer.start_for(snapshot.primary(), now);
+        let desired_activity = format_activity(&snapshot, &config, session_start);
 
         let client_id = config.effective_client_id();
         if client_id != active_client_id {
@@ -529,7 +525,7 @@ pub fn run_foreground() -> Result<(), DaemonError> {
         let current_health = health::DaemonHealth::from_inputs(health::HealthInputs {
             pid: daemon_pid,
             daemon_started_at,
-            session_start: session_start.unwrap_or(now),
+            session_start,
             now: now_secs(),
             worker_status: &worker_status,
             config: &config,

@@ -129,20 +129,20 @@ pub(crate) fn resolve_project_label(
 
 fn distinct_agent_names(agents: &[DetectedAgent], primary: &DetectedAgent) -> String {
     let mut seen = HashSet::new();
-    let mut names = Vec::new();
-
     seen.insert(primary.id.as_str());
-    names.push(primary.display_name.as_str());
 
+    let mut rest: Vec<(&str, &str)> = Vec::new();
     for agent in agents {
         if seen.insert(agent.id.as_str()) {
-            names.push(agent.display_name.as_str());
-        }
-        if names.len() == 2 {
-            break;
+            rest.push((agent.id.as_str(), agent.display_name.as_str()));
         }
     }
+    rest.sort_unstable_by(|a, b| a.0.cmp(b.0));
 
+    let mut names = vec![primary.display_name.as_str()];
+    if let Some((_, second)) = rest.first() {
+        names.push(*second);
+    }
     names.join(" + ")
 }
 
@@ -223,7 +223,7 @@ mod tests {
         let config = Config::default();
 
         let activity = format_activity(&snapshot, &config, 42).unwrap();
-        assert_eq!(activity.details, "Antigravity + OpenCode (3 agents)");
+        assert_eq!(activity.details, "Antigravity + Claude Code (3 agents)");
         assert_eq!(activity.state, "2 working · in agent-presence");
     }
 
@@ -324,5 +324,37 @@ mod tests {
             ..Config::default()
         };
         assert!(format_activity(&idle, &cfg, 1).is_none());
+    }
+
+    #[test]
+    fn multi_agent_names_are_stable_under_input_order_permutation() {
+        let a1 = sample_agent("opencode", "OpenCode", AgentStatus::Working, Some("p1"));
+        let a2 = sample_agent("claude", "Claude Code", AgentStatus::Working, Some("p2"));
+        let a3 = sample_agent("codex", "Codex CLI", AgentStatus::Working, Some("p3"));
+        let mut primary = sample_agent("agy", "Antigravity", AgentStatus::Working, Some("p0"));
+        primary.pid = 1;
+
+        let cfg = Config::default();
+        let mut expected: Option<String> = None;
+        let mut primary_holder;
+        for perm in [
+            vec![primary.clone(), a1.clone(), a2.clone(), a3.clone()],
+            vec![a3.clone(), primary.clone(), a2.clone(), a1.clone()],
+            vec![a2.clone(), a1.clone(), primary.clone(), a3.clone()],
+            vec![a3.clone(), a2.clone(), a1.clone(), primary.clone()],
+        ] {
+            primary_holder = perm.iter().position(|a| a.id == primary.id).unwrap();
+            let snapshot = PresenceSnapshot {
+                agents: perm,
+                primary_index: Some(primary_holder),
+                timestamp: 1,
+            };
+            let details = format_activity(&snapshot, &cfg, 10).unwrap().details;
+            if let Some(prev) = &expected {
+                assert_eq!(&details, prev, "details changed with input order");
+            } else {
+                expected = Some(details);
+            }
+        }
     }
 }

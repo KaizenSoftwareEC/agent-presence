@@ -10,6 +10,7 @@ use crate::domain::catalog::AgentCatalog;
 
 pub struct AgentDetector {
     process: ProcessDetector,
+    primary_pid: Option<u32>,
 }
 
 impl Default for AgentDetector {
@@ -22,6 +23,7 @@ impl AgentDetector {
     pub fn new() -> Self {
         Self {
             process: ProcessDetector::new(),
+            primary_pid: None,
         }
     }
 
@@ -38,8 +40,10 @@ impl AgentDetector {
     }
 
     pub fn detect(&mut self, catalog: &AgentCatalog) -> PresenceSnapshot {
-        let agents = self.process.detect(catalog);
-        let primary_index = select_primary_index(&agents);
+        let mut agents = self.process.detect(catalog);
+        agents.sort_by_key(|a| a.pid);
+        let primary_index = select_primary_sticky(&agents, self.primary_pid);
+        self.primary_pid = primary_index.map(|idx| agents[idx].pid);
 
         PresenceSnapshot {
             agents,
@@ -66,9 +70,27 @@ pub fn select_primary_index(agents: &[DetectedAgent]) -> Option<usize> {
                 a.activity_score,
                 Reverse(a.last_active_age_secs.unwrap_or(u64::MAX)),
                 a.start_time,
+                Reverse(a.pid),
             )
         })
         .map(|(idx, _)| idx)
+}
+
+/// Sticky primary selection: keep the current primary while it is actively working so
+/// instantaneous CPU fluctuations or sibling activity do not flip the icon/project back and forth.
+pub fn select_primary_sticky(
+    agents: &[DetectedAgent],
+    previous_primary_pid: Option<u32>,
+) -> Option<usize> {
+    if let Some(prev_pid) = previous_primary_pid {
+        if let Some(idx) = agents
+            .iter()
+            .position(|a| a.pid == prev_pid && a.status.is_active())
+        {
+            return Some(idx);
+        }
+    }
+    select_primary_index(agents)
 }
 
 fn unix_timestamp_secs() -> u64 {

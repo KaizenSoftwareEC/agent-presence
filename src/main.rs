@@ -1,19 +1,14 @@
-mod config;
-mod daemon;
-mod detector;
-mod discord;
-mod domain;
-mod fsutil;
-mod logging;
-
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use crate::config::Config;
-use crate::detector::AgentDetector;
-use crate::domain::catalog::AgentCatalog;
-use crate::domain::formatter::format_activity;
+use agent_presence::config::Config;
+use agent_presence::daemon;
+use agent_presence::detector::AgentDetector;
+use agent_presence::discord;
+use agent_presence::domain::catalog::AgentCatalog;
+use agent_presence::domain::formatter::format_activity;
+use agent_presence::logging;
 
 #[derive(Debug, Parser)]
 #[command(

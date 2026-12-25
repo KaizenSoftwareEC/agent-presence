@@ -2,8 +2,8 @@
 set -eu
 
 REPO="KaizenSoftwareEC/agent-presence"
-BIN_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)/bin"
-mkdir -p "$BIN_DIR"
+INSTALL_DIR="${AGENT_PRESENCE_INSTALL_DIR:-$HOME/.local/bin}"
+mkdir -p "$INSTALL_DIR"
 
 detect_target() {
   os="$(uname -s)"
@@ -60,16 +60,16 @@ install_from_release() {
   fi
 
   tar -xzf "${tmp_dir}/${archive}" -C "$tmp_dir"
-  mv "${tmp_dir}/agent-presence" "${BIN_DIR}/agent-presence"
-  chmod +x "${BIN_DIR}/agent-presence"
+  mv "${tmp_dir}/agent-presence" "${INSTALL_DIR}/agent-presence"
+  chmod +x "${INSTALL_DIR}/agent-presence"
 
   if is_wsl; then
     win_zip="agent-presence-x86_64-pc-windows-msvc.zip"
     win_url="https://github.com/${REPO}/releases/latest/download/${win_zip}"
     echo "WSL detected: downloading Windows pipe bridge (${win_zip})..."
     if download_file "$win_url" "${tmp_dir}/${win_zip}" && command -v unzip >/dev/null 2>&1; then
-      unzip -qo "${tmp_dir}/${win_zip}" agent-presence.exe -d "$BIN_DIR" || true
-      chmod +x "${BIN_DIR}/agent-presence.exe" 2>/dev/null || true
+      unzip -qo "${tmp_dir}/${win_zip}" agent-presence.exe -d "$INSTALL_DIR" || true
+      chmod +x "${INSTALL_DIR}/agent-presence.exe" 2>/dev/null || true
     else
       echo "Warning: could not fetch agent-presence.exe; WSL Discord bridge requires it." >&2
     fi
@@ -79,16 +79,23 @@ install_from_release() {
 }
 
 install_from_source() {
+  script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+  repo_root="$(CDPATH= cd -- "${script_dir}/.." && pwd)"
+
+  if [ ! -f "${repo_root}/Cargo.toml" ]; then
+    echo "error: prebuilt release unavailable and no local Cargo.toml found." >&2
+    exit 1
+  fi
+
   echo "Falling back to building from source with cargo..."
   if ! command -v cargo >/dev/null 2>&1; then
     echo "error: prebuilt release unavailable and cargo is not installed." >&2
     exit 1
   fi
 
-  repo_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
   cargo build --release --manifest-path "${repo_root}/Cargo.toml"
-  cp "${repo_root}/target/release/agent-presence" "${BIN_DIR}/agent-presence"
-  chmod +x "${BIN_DIR}/agent-presence"
+  cp "${repo_root}/target/release/agent-presence" "${INSTALL_DIR}/agent-presence"
+  chmod +x "${INSTALL_DIR}/agent-presence"
 }
 
 TARGET="$(detect_target)"
@@ -96,4 +103,8 @@ if ! install_from_release "$TARGET"; then
   install_from_source
 fi
 
-echo "Installed agent-presence to ${BIN_DIR}/agent-presence"
+echo "Installed agent-presence to ${INSTALL_DIR}/agent-presence"
+case ":${PATH}:" in
+  *":${INSTALL_DIR}:"*) ;;
+  *) echo "Note: add ${INSTALL_DIR} to your PATH to run 'agent-presence' from anywhere." ;;
+esac

@@ -1,7 +1,7 @@
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use crate::detector::git::resolve_project_name;
-use crate::domain::agent::{AgentStatus, DetectedAgent, SourceKind};
+use crate::domain::agent::{AgentStatus, DetectedAgent};
 use crate::domain::catalog::AgentCatalog;
 
 const CPU_WORKING_THRESHOLD: f32 = 2.0;
@@ -35,6 +35,9 @@ impl ProcessDetector {
         let mut results = Vec::new();
 
         for (pid, process) in self.system.processes() {
+            if process.thread_kind().is_some() {
+                continue;
+            }
             let pid_u32 = pid.as_u32();
             if pid_u32 == self_pid {
                 continue;
@@ -67,10 +70,7 @@ impl ProcessDetector {
                 status,
                 project,
                 cwd,
-                workspace: None,
-                focused: false,
-                source: SourceKind::Process,
-                pid: Some(pid_u32),
+                pid: pid_u32,
             });
         }
 

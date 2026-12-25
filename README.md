@@ -1,8 +1,8 @@
 # agent-presence
 
-Cross-platform **Discord Rich Presence** daemon for AI coding agents — written in pure Rust for **Linux, macOS, Windows, and WSL**, with optional **Herdr** enrichment.
+Cross-platform **Discord Rich Presence** daemon for AI coding agents — written in pure Rust for **Linux, macOS, Windows, and WSL**.
 
-Works in **any** terminal (Herdr, tmux, Zellij, Ghostty, Windows Terminal, VS Code) by detecting running AI agents directly, and automatically enriches status (`working`, `idle`, `blocked`, focused workspace) when [Herdr](https://github.com/herdrdev/herdr) is active.
+Works globally in **any** terminal, multiplexer, or editor (tmux, Zellij, Ghostty, Windows Terminal, VS Code, Herdr, etc.) by detecting running AI coding agent processes directly.
 
 ## Supported Agents (Built-in)
 
@@ -25,23 +25,29 @@ Need another agent? Add it to `agents.toml` — no recompilation required. See [
 
 ## Installation
 
-### Option 1: Herdr Plugin (Recommended for Herdr users)
+### Linux / macOS / WSL
 
 ```bash
-herdr plugin install KaizenSoftwareEC/agent-presence
+curl -fsSL https://raw.githubusercontent.com/KaizenSoftwareEC/agent-presence/main/scripts/install.sh | sh
 ```
 
-Herdr runs the installer script automatically, registers the `[[startup]]` hook, and exposes plugin actions (`start`, `stop`, `status`, `toggle-privacy`).
+Installs to `~/.local/bin` by default (override with `AGENT_PRESENCE_INSTALL_DIR`). On WSL, it also downloads `agent-presence.exe` alongside the Linux binary for the zero-config Windows pipe bridge.
 
-### Option 2: Standalone (Any Terminal)
+### Windows (PowerShell)
 
-Build from source:
+```powershell
+irm https://raw.githubusercontent.com/KaizenSoftwareEC/agent-presence/main/scripts/install.ps1 | iex
+```
+
+Installs to `%LOCALAPPDATA%\agent-presence\bin` by default (override with `AGENT_PRESENCE_INSTALL_DIR`).
+
+### Build from source (Cargo)
 
 ```bash
 cargo install --git https://github.com/KaizenSoftwareEC/agent-presence
 ```
 
-Or download a prebuilt binary from [GitHub Releases](https://github.com/KaizenSoftwareEC/agent-presence/releases).
+Prebuilt binaries are also available on [GitHub Releases](https://github.com/KaizenSoftwareEC/agent-presence/releases).
 
 ## Discord Application Setup
 
@@ -63,7 +69,7 @@ Or set `AGENT_PRESENCE_CLIENT_ID` / `DISCORD_CLIENT_ID` in your environment.
 Upload art assets in your Discord application matching these keys:
 
 - Agent icons: `agy`, `claude`, `opencode`, `codex`, `pi`, `kimi`, `gemini`, `aider`, `goose`, `amp`, `grok`, `qwen`, `cursor-agent`, `cline`
-- Status badges: `status-working`, `status-idle`, `status-blocked`, `status-done`, `herdr`
+- Status badges: `status-working`, `status-idle`
 
 ## WSL Support (Zero `npiperelay` / `socat`)
 

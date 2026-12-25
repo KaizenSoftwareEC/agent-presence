@@ -10,13 +10,12 @@ use thiserror::Error;
 use tracing::{debug, info, warn};
 
 use crate::config::Config;
-use crate::detector::CompositeDetector;
+use crate::detector::AgentDetector;
 use crate::discord::DiscordIpcClient;
 use crate::domain::catalog::AgentCatalog;
 use crate::domain::formatter::{format_activity, DiscordActivity};
 
 const MAX_BACKOFF_SECS: u64 = 60;
-const HERDR_EXIT_MISS_LIMIT: u32 = 3;
 
 #[derive(Debug, Error)]
 pub enum DaemonError {
@@ -103,7 +102,7 @@ pub fn status() -> DaemonStatus {
     }
 }
 
-pub fn start_detached(herdr_managed: bool) -> Result<Option<u32>, DaemonError> {
+pub fn start_detached() -> Result<Option<u32>, DaemonError> {
     if let Some(existing) = read_pid().filter(|&p| is_pid_alive(p)) {
         info!(pid = existing, "agent-presence daemon is already running");
         return Ok(None);
@@ -111,11 +110,8 @@ pub fn start_detached(herdr_managed: bool) -> Result<Option<u32>, DaemonError> {
 
     let exe = std::env::current_exe().map_err(DaemonError::CurrentExe)?;
     let mut cmd = Command::new(exe);
-    cmd.arg("run");
-    if herdr_managed {
-        cmd.arg("--herdr-managed");
-    }
-    cmd.stdin(Stdio::null())
+    cmd.arg("run")
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
@@ -168,7 +164,7 @@ pub fn stop_daemon() -> Result<bool, DaemonError> {
     Ok(true)
 }
 
-pub fn run_foreground(herdr_managed: bool) -> Result<(), DaemonError> {
+pub fn run_foreground() -> Result<(), DaemonError> {
     let running = Arc::new(AtomicBool::new(true));
     let running_signal = Arc::clone(&running);
     ctrlc::set_handler(move || {
@@ -176,18 +172,14 @@ pub fn run_foreground(herdr_managed: bool) -> Result<(), DaemonError> {
     })?;
 
     let _pid_guard = PidGuard::acquire(Config::pid_file_path())?;
-    info!(
-        pid = std::process::id(),
-        herdr_managed, "agent-presence daemon started"
-    );
+    info!(pid = std::process::id(), "agent-presence daemon started");
 
-    let mut detector = CompositeDetector::new();
+    let mut detector = AgentDetector::new();
     let mut client: Option<DiscordIpcClient> = None;
     let mut last_activity: Option<DiscordActivity> = None;
     let mut session_start: Option<u64> = None;
     let mut reconnect_backoff_secs: u64 = 2;
     let mut next_connect_attempt: u64 = 0;
-    let mut herdr_miss_count: u32 = 0;
     let mut warned_missing_client_id = false;
 
     while running.load(Ordering::SeqCst) {
@@ -201,19 +193,7 @@ pub fn run_foreground(herdr_managed: bool) -> Result<(), DaemonError> {
                 AgentCatalog::builtin()
             });
 
-        let snapshot = detector.detect(&catalog, config.prefer_herdr);
-
-        if herdr_managed {
-            if snapshot.herdr_active {
-                herdr_miss_count = 0;
-            } else {
-                herdr_miss_count += 1;
-                if herdr_miss_count >= HERDR_EXIT_MISS_LIMIT {
-                    info!("Herdr server disappeared; exiting herdr-managed daemon");
-                    break;
-                }
-            }
-        }
+        let snapshot = detector.detect(&catalog);
 
         let now = now_secs();
         if snapshot.agents.is_empty() {

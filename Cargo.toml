@@ -4,8 +4,8 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/KaizenSoftwareEC/agent-presence"
-description = "Cross-platform Discord Rich Presence daemon for AI coding agents (Claude Code, OpenCode, Antigravity, Codex, Pi, Kimi, and more) with Herdr support"
-keywords = ["discord", "rich-presence", "ai", "coding-agents", "herdr"]
+description = "Cross-platform Discord Rich Presence daemon for AI coding agents (Claude Code, OpenCode, Antigravity, Codex, Pi, Kimi, and more)"
+keywords = ["discord", "rich-presence", "ai", "coding-agents", "cli"]
 categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]

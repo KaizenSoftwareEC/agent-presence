@@ -191,21 +191,6 @@ impl AgentCatalog {
         }
     }
 
-    pub fn find_by_id(&self, raw_id: &str) -> Option<&AgentRule> {
-        let needle = normalize_token(raw_id);
-        self.rules.iter().find(|rule| {
-            normalize_token(&rule.id) == needle
-                || rule
-                    .process_names
-                    .iter()
-                    .any(|p| normalize_token(p) == needle)
-                || rule
-                    .cmdline_tokens
-                    .iter()
-                    .any(|t| normalize_token(t) == needle)
-        })
-    }
-
     pub fn match_process(&self, process_name: &str, cmdline: &[String]) -> Option<&AgentRule> {
         let normalized_name = normalize_token(process_name);
 
@@ -403,12 +388,14 @@ cmdline_tokens = ["agy"]
         let catalog = AgentCatalog::load_with_overrides(&path).unwrap();
         assert_eq!(
             catalog
-                .find_by_id("custombot")
+                .match_process("custombot", &[])
                 .map(|r| r.display_name.as_str()),
             Some("Custom Bot")
         );
         assert_eq!(
-            catalog.find_by_id("agy").map(|r| r.display_name.as_str()),
+            catalog
+                .match_process("agy", &[])
+                .map(|r| r.display_name.as_str()),
             Some("Google Antigravity")
         );
     }

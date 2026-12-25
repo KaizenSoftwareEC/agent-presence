@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
-use crate::domain::agent::{AgentStatus, DetectedAgent, PresenceSnapshot};
+use crate::domain::agent::{DetectedAgent, PresenceSnapshot};
 
 const PRIVATE_PROJECT_LABEL: &str = "a private project";
 const MAX_DISCORD_TEXT_LEN: usize = 128;
@@ -54,18 +54,10 @@ pub fn format_activity(
         }
     } else {
         let working = snapshot.working_count();
-        let blocked = snapshot
-            .agents
-            .iter()
-            .filter(|a| a.status == AgentStatus::Blocked)
-            .count();
 
         let mut parts = Vec::new();
         if working > 0 {
             parts.push(format!("{working} working"));
-        }
-        if blocked > 0 {
-            parts.push(format!("{blocked} blocked"));
         }
         if let Some(project) = project_label {
             parts.push(format!("in {project}"));
@@ -78,30 +70,14 @@ pub fn format_activity(
     };
 
     let large_image = if primary.asset_key.is_empty() {
-        if snapshot.herdr_active {
-            "herdr".to_string()
-        } else {
-            "agent-presence".to_string()
-        }
+        "agent-presence".to_string()
     } else {
         primary.asset_key.clone()
     };
 
-    let large_text = if snapshot.herdr_active {
-        format!("{} (via Herdr)", primary.display_name)
-    } else {
-        primary.display_name.clone()
-    };
-
-    let (small_image, small_text) = if snapshot.herdr_active && primary.status == AgentStatus::Idle
-    {
-        (Some("herdr".to_string()), Some("Herdr".to_string()))
-    } else {
-        (
-            Some(primary.status.asset_key().to_string()),
-            Some(primary.status.label().to_string()),
-        )
-    };
+    let large_text = primary.display_name.clone();
+    let small_image = Some(primary.status.asset_key().to_string());
+    let small_text = Some(primary.status.label().to_string());
 
     Some(DiscordActivity {
         details: truncate_discord(&details),
@@ -118,7 +94,6 @@ fn resolve_display_project(primary: &DetectedAgent, config: &Config) -> Option<S
     let raw = primary
         .project
         .as_deref()
-        .or(primary.workspace.as_deref())
         .map(str::trim)
         .filter(|s| !s.is_empty())?;
 
@@ -169,7 +144,7 @@ fn truncate_discord(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::agent::SourceKind;
+    use crate::domain::agent::AgentStatus;
 
     fn sample_agent(
         id: &str,
@@ -184,10 +159,7 @@ mod tests {
             status,
             project: project.map(Into::into),
             cwd: None,
-            workspace: None,
-            focused: true,
-            source: SourceKind::Herdr,
-            pid: None,
+            pid: 100,
         }
     }
 
@@ -201,7 +173,6 @@ mod tests {
                 Some("agent-presence"),
             )],
             primary_index: Some(0),
-            herdr_active: true,
             timestamp: 100,
         };
         let config = Config::default();
@@ -210,6 +181,7 @@ mod tests {
         assert_eq!(activity.details, "Using Antigravity · Working");
         assert_eq!(activity.state, "in agent-presence");
         assert_eq!(activity.large_image, "agy");
+        assert_eq!(activity.large_text, "Antigravity");
         assert_eq!(activity.small_image.as_deref(), Some("status-working"));
         assert_eq!(activity.start_timestamp, Some(42));
     }
@@ -228,7 +200,6 @@ mod tests {
                 sample_agent("claude", "Claude Code", AgentStatus::Idle, Some("web")),
             ],
             primary_index: Some(0),
-            herdr_active: true,
             timestamp: 100,
         };
         let config = Config::default();
@@ -248,7 +219,6 @@ mod tests {
                 Some("SecretRepo"),
             )],
             primary_index: Some(0),
-            herdr_active: false,
             timestamp: 100,
         };
 
@@ -276,7 +246,6 @@ mod tests {
         let empty = PresenceSnapshot {
             agents: vec![],
             primary_index: None,
-            herdr_active: false,
             timestamp: 0,
         };
         assert!(format_activity(&empty, &Config::default(), 1).is_none());
@@ -289,7 +258,6 @@ mod tests {
                 Some("app"),
             )],
             primary_index: Some(0),
-            herdr_active: false,
             timestamp: 0,
         };
         let cfg = Config {

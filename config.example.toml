@@ -17,8 +17,5 @@ hidden_projects = []
 # Show elapsed timer in Discord Rich Presence.
 show_elapsed = true
 
-# Enrich status using Herdr (`working`/`idle`/`blocked`, focused workspace) when running.
-prefer_herdr = true
-
-# Clear Discord presence when no detected agent is actively working or blocked.
+# Clear Discord presence when no detected agent is actively working.
 hide_when_idle = false

@@ -10,7 +10,7 @@ use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
 use crate::config::Config;
-use crate::detector::CompositeDetector;
+use crate::detector::AgentDetector;
 use crate::domain::catalog::AgentCatalog;
 use crate::domain::formatter::format_activity;
 
@@ -18,7 +18,7 @@ use crate::domain::formatter::format_activity;
 #[command(
     name = "agent-presence",
     version,
-    about = "Cross-platform Discord Rich Presence daemon for AI coding agents with Herdr support"
+    about = "Cross-platform Discord Rich Presence daemon for AI coding agents"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -34,17 +34,9 @@ enum Commands {
         json: bool,
     },
     /// Run the presence daemon in the foreground
-    Run {
-        /// Exit automatically when the Herdr server stops
-        #[arg(long)]
-        herdr_managed: bool,
-    },
+    Run,
     /// Start the presence daemon detached in the background
-    Start {
-        /// Exit automatically when the Herdr server stops
-        #[arg(long)]
-        herdr_managed: bool,
-    },
+    Start,
     /// Stop the running background daemon
     Stop,
     /// Show daemon status and configuration summary
@@ -80,10 +72,8 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Commands::Detect { json } => cmd_detect(json),
-        Commands::Run { herdr_managed } => {
-            daemon::run_foreground(herdr_managed).map_err(Into::into)
-        }
-        Commands::Start { herdr_managed } => cmd_start(herdr_managed),
+        Commands::Run => daemon::run_foreground().map_err(Into::into),
+        Commands::Start => cmd_start(),
         Commands::Stop => cmd_stop(),
         Commands::Status { json } => cmd_status(json),
         Commands::TogglePrivacy => cmd_toggle_privacy(),
@@ -112,19 +102,15 @@ fn init_tracing() {
 fn cmd_detect(json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load()?;
     let catalog = AgentCatalog::load_with_overrides(&Config::agents_file_path())?;
-    let mut detector = CompositeDetector::new();
-    let snapshot = detector.detect(&catalog, config.prefer_herdr);
+    let mut detector = AgentDetector::new();
+    let snapshot = detector.detect(&catalog);
 
     if json {
         println!("{}", serde_json::to_string_pretty(&snapshot)?);
         return Ok(());
     }
 
-    println!(
-        "Herdr active: {} | Agents detected: {}",
-        snapshot.herdr_active,
-        snapshot.agents.len()
-    );
+    println!("Agents detected: {}", snapshot.agents.len());
     for (idx, agent) in snapshot.agents.iter().enumerate() {
         let marker = if snapshot.primary_index == Some(idx) {
             "*"
@@ -133,12 +119,11 @@ fn cmd_detect(json: bool) -> Result<(), Box<dyn std::error::Error>> {
         };
         let project = agent.project.as_deref().unwrap_or("-");
         println!(
-            " [{marker}] {} ({:?}) - {} | project: {} | focused: {}",
+            " [{marker}] {} (pid {}) - {} | project: {}",
             agent.display_name,
-            agent.source,
+            agent.pid,
             agent.status.label(),
-            project,
-            agent.focused
+            project
         );
     }
 
@@ -159,8 +144,8 @@ fn cmd_detect(json: bool) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn cmd_start(herdr_managed: bool) -> Result<(), Box<dyn std::error::Error>> {
-    match daemon::start_detached(herdr_managed)? {
+fn cmd_start() -> Result<(), Box<dyn std::error::Error>> {
+    match daemon::start_detached()? {
         Some(pid) => println!("agent-presence started (pid {pid})"),
         None => println!("agent-presence is already running"),
     }

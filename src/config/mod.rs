@@ -39,7 +39,6 @@ pub struct Config {
     pub privacy_mode: bool,
     pub hidden_projects: Vec<String>,
     pub show_elapsed: bool,
-    pub prefer_herdr: bool,
     pub hide_when_idle: bool,
 }
 
@@ -51,7 +50,6 @@ impl Default for Config {
             privacy_mode: false,
             hidden_projects: Vec::new(),
             show_elapsed: true,
-            prefer_herdr: true,
             hide_when_idle: false,
         }
     }
@@ -59,15 +57,12 @@ impl Default for Config {
 
 impl Config {
     pub fn config_dir() -> PathBuf {
-        resolve_dir(
-            &["HERDR_PLUGIN_CONFIG_DIR", "AGENT_PRESENCE_CONFIG_DIR"],
-            dirs::config_dir(),
-        )
+        resolve_dir(&["AGENT_PRESENCE_CONFIG_DIR"], dirs::config_dir())
     }
 
     pub fn state_dir() -> PathBuf {
         resolve_dir(
-            &["HERDR_PLUGIN_STATE_DIR", "AGENT_PRESENCE_STATE_DIR"],
+            &["AGENT_PRESENCE_STATE_DIR"],
             dirs::state_dir().or_else(dirs::cache_dir),
         )
     }
@@ -175,7 +170,6 @@ mod tests {
         assert_eq!(cfg.poll_interval_secs, 5);
         assert!(!cfg.privacy_mode);
         assert!(cfg.show_elapsed);
-        assert!(cfg.prefer_herdr);
         assert!(!cfg.hide_when_idle);
         assert!(cfg.hidden_projects.is_empty());
     }
@@ -190,7 +184,6 @@ mod tests {
             privacy_mode: true,
             hidden_projects: vec!["private-repo".into()],
             show_elapsed: false,
-            prefer_herdr: true,
             hide_when_idle: true,
         };
 

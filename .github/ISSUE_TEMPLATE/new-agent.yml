@@ -1,0 +1,50 @@
+name: Request a new AI agent
+description: Suggest a new CLI or IDE AI coding agent to add to the built-in catalog
+title: "[Agent]: "
+labels: ["enhancement", "agent-request"]
+body:
+  - type: input
+    id: agent-name
+    attributes:
+      label: Agent name
+      description: Human-readable display name shown on Discord.
+      placeholder: e.g. My Coding Agent
+    validations:
+      required: true
+
+  - type: textarea
+    id: process-name
+    attributes:
+      label: Process / binary name(s)
+      description: Executable name(s) shown in `ps` / Task Manager (include `.exe` or runtime wrapper such as `node`/`python` if applicable).
+      placeholder: |
+        e.g. my-agent
+        node /usr/local/bin/my-agent
+    validations:
+      required: true
+
+  - type: dropdown
+    id: agent-type
+    attributes:
+      label: Agent type
+      options:
+        - CLI
+        - Desktop IDE
+        - Both
+    validations:
+      required: true
+
+  - type: input
+    id: logo-url
+    attributes:
+      label: Official website or logo URL
+      description: Link to the agent's official repo, website, or Lobe Icons entry.
+      placeholder: https://github.com/owner/repo
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra-context
+    attributes:
+      label: Additional context
+      description: Anything else helpful (e.g., helper subprocess flags to ignore).

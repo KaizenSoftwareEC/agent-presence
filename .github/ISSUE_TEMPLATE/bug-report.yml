@@ -1,0 +1,42 @@
+name: Bug report
+description: Report an issue with agent detection, Discord IPC, or installation
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - WSL (Linux + Discord on Windows)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: agent-presence version
+      description: Output of `agent-presence --version`.
+      placeholder: e.g. agent-presence 0.1.6
+    validations:
+      required: true
+
+  - type: textarea
+    id: detect-output
+    attributes:
+      label: "`agent-presence detect` output"
+      description: Paste the output of `agent-presence detect` and `agent-presence status` (redact private repo names if needed).
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce & expected behavior
+      description: Describe what happened and what you expected to happen.
+    validations:
+      required: true

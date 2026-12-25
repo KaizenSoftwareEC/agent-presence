@@ -19,7 +19,7 @@ Delivery: work-unit conventional commits on feature branch (no push/PR). Test ru
 - T2 [S3] inline — status: done (RED: missing E0422/E0425/E0433; GREEN: 39 unit + 3 integration tests passed, clippy/fmt clean) — instance lock (Unix `flock`, Windows share_mode(0)), atomic PID file with start_time + legacy compat, `state_dir` persistent fallback, identity/start_time checks, graceful SIGTERM with bounded escalation, verified `start_detached` — commit: 6565ff7
 - T3 [S4-S5] inline — status: done (RED: E0425/E0422/E0599 missing API; GREEN: 12 discord tests x10 runs clean) — strict Discord IPC handshake/nonce/opcode/PING handling, typed `RemoteError`, worker thread with coalescing, min update interval, heartbeat, bounded shutdown, reconnect backoff, one-time no-assets retry, client_id change restart — commit: cd705f6
 - T4 [S6] inline — status: done (RED: E0425/E0422/E0432 + E2E health file null; GREEN: 54 unit + 4 integration passed, E2E x5 at 1.16s, clippy/fmt clean) — `tracing-appender` persistent non-blocking file logs (7 rotated files, no ANSI in files, private permissions on Unix), `status.json` atomic health snapshots, `status` merging health + staleness/unresponsive detection — commit: 3c99caa
-- T5 [S7] inline — status: done — README/config example updates, release build + fmt/clippy/test gates and isolated CLI differential checks — commit: T5_HASH
+- T5 [S7] inline — status: done — README/config example updates, release build + fmt/clippy/test gates and isolated CLI differential checks — commit: d13741d
 
 ## Log
 

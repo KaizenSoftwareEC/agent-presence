@@ -103,6 +103,10 @@ impl Config {
         Self::state_dir().join("agent-presence.pid")
     }
 
+    pub fn status_file_path() -> PathBuf {
+        Self::state_dir().join("status.json")
+    }
+
     pub fn load() -> Result<Self, ConfigError> {
         Self::load_from(&Self::config_file_path())
     }

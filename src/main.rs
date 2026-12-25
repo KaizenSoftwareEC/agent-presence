@@ -4,11 +4,11 @@ mod detector;
 mod discord;
 mod domain;
 mod fsutil;
+mod logging;
 
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use tracing_subscriber::EnvFilter;
 
 use crate::config::Config;
 use crate::detector::AgentDetector;
@@ -68,12 +68,13 @@ enum ConfigAction {
 }
 
 fn main() -> ExitCode {
-    init_tracing();
-
     let cli = Cli::parse();
-    let result = match cli.command {
+    if !matches!(&cli.command, Commands::Run) {
+        logging::init_cli_tracing();
+    }
+    let result: Result<(), Box<dyn std::error::Error>> = match cli.command {
         Commands::Detect { json } => cmd_detect(json),
-        Commands::Run => daemon::run_foreground().map_err(Into::into),
+        Commands::Run => cmd_run(),
         Commands::Start => cmd_start(),
         Commands::Stop => cmd_stop(),
         Commands::Status { json } => cmd_status(json),
@@ -91,13 +92,9 @@ fn main() -> ExitCode {
     }
 }
 
-fn init_tracing() {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .with_target(false)
-        .try_init();
+fn cmd_run() -> Result<(), Box<dyn std::error::Error>> {
+    let _guard = logging::init_daemon_tracing(&logging::default_logs_dir())?;
+    Ok(daemon::run_foreground()?)
 }
 
 fn cmd_detect(json: bool) -> Result<(), Box<dyn std::error::Error>> {
@@ -194,6 +191,30 @@ fn cmd_status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
             "disabled"
         }
     );
+    if let Some(connected) = info.discord_connected {
+        println!(
+            "Discord:   {}",
+            if connected {
+                "connected"
+            } else {
+                "disconnected"
+            }
+        );
+    }
+    if let Some(count) = info.agents_count {
+        println!("Agents:    {count}");
+    }
+    if info.unresponsive {
+        println!("Health:    unresponsive (stale status snapshot)");
+    }
+    if let Some(ref err) = info.config_error {
+        println!("Config err: {err}");
+    }
+    if let Some(ref err) = info.last_error {
+        if info.config_error.as_deref() != Some(err.as_str()) {
+            println!("Last err:  {err}");
+        }
+    }
     Ok(())
 }
 

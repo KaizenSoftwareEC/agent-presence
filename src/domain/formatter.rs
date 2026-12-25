@@ -91,11 +91,19 @@ pub fn format_activity(
 }
 
 fn resolve_display_project(primary: &DetectedAgent, config: &Config) -> Option<String> {
-    let raw = primary
-        .project
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())?;
+    resolve_project_label(
+        primary.project.as_deref(),
+        primary.branch.as_deref(),
+        config,
+    )
+}
+
+pub(crate) fn resolve_project_label(
+    project: Option<&str>,
+    branch: Option<&str>,
+    config: &Config,
+) -> Option<String> {
+    let raw = project.map(str::trim).filter(|s| !s.is_empty())?;
 
     if config.privacy_mode {
         return Some(PRIVATE_PROJECT_LABEL.to_string());
@@ -111,12 +119,7 @@ fn resolve_display_project(primary: &DetectedAgent, config: &Config) -> Option<S
     }
 
     if config.show_branch {
-        if let Some(branch) = primary
-            .branch
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+        if let Some(branch) = branch.map(str::trim).filter(|s| !s.is_empty()) {
             return Some(format!("{raw} ({branch})"));
         }
     }

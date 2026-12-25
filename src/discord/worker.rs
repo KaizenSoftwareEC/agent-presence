@@ -1,6 +1,6 @@
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tracing::{debug, info, warn};
 
@@ -34,6 +34,14 @@ impl Default for WorkerTunables {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkerStatus {
+    pub connected: bool,
+    pub last_error: Option<String>,
+    pub last_sync_at: Option<u64>,
+    pub assets_unavailable: bool,
+}
+
 enum IpcCommand {
     Sync(Option<DiscordActivity>),
     Shutdown,
@@ -43,6 +51,8 @@ type Connector = Box<dyn FnMut(&str) -> Result<DiscordIpcClient, DiscordError> +
 
 pub struct DiscordWorker {
     cmd_tx: mpsc::Sender<IpcCommand>,
+    status_rx: mpsc::Receiver<WorkerStatus>,
+    last_status: WorkerStatus,
     join: Option<thread::JoinHandle<()>>,
     shutdown_join_timeout: Duration,
 }
@@ -70,12 +80,15 @@ impl DiscordWorker {
 
     fn spawn_inner(client_id: String, tunables: WorkerTunables, connector: Connector) -> Self {
         let (cmd_tx, cmd_rx) = mpsc::channel::<IpcCommand>();
+        let (status_tx, status_rx) = mpsc::channel::<WorkerStatus>();
         let shutdown_join_timeout = tunables.shutdown_join_timeout;
         let join = thread::spawn(move || {
-            run_worker_loop(client_id, tunables, connector, cmd_rx);
+            run_worker_loop(client_id, tunables, connector, cmd_rx, status_tx);
         });
         Self {
             cmd_tx,
+            status_rx,
+            last_status: WorkerStatus::default(),
             join: Some(join),
             shutdown_join_timeout,
         }
@@ -85,6 +98,13 @@ impl DiscordWorker {
         if self.cmd_tx.send(IpcCommand::Sync(desired)).is_err() {
             debug!("Discord worker is no longer running; dropped sync request");
         }
+    }
+
+    pub fn poll_status(&mut self) -> WorkerStatus {
+        while let Ok(next) = self.status_rx.try_recv() {
+            self.last_status = next;
+        }
+        self.last_status.clone()
     }
 
     pub fn shutdown(self) {
@@ -111,11 +131,19 @@ impl Drop for DiscordWorker {
     }
 }
 
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 fn run_worker_loop(
     client_id: String,
     tunables: WorkerTunables,
     mut connector: Connector,
     cmd_rx: mpsc::Receiver<IpcCommand>,
+    status_tx: mpsc::Sender<WorkerStatus>,
 ) {
     let mut client: Option<DiscordIpcClient> = None;
     let mut desired: Option<DiscordActivity> = None;
@@ -128,6 +156,8 @@ fn run_worker_loop(
     let mut assets_unavailable = false;
     let mut last_logged_connect_error: Option<String> = None;
     let mut just_connected = false;
+    let mut status = WorkerStatus::default();
+    let mut last_sent_status: Option<WorkerStatus> = None;
 
     'worker: loop {
         loop {
@@ -151,10 +181,16 @@ fn run_worker_loop(
                     assets_unavailable = false;
                     just_connected = true;
                     last_logged_connect_error = None;
+                    status.connected = true;
+                    status.last_error = None;
+                    status.last_sync_at = None;
+                    status.assets_unavailable = false;
                     info!("connected to Discord IPC");
                 }
                 Err(err) => {
                     let msg = err.to_string();
+                    status.connected = false;
+                    status.last_error = Some(msg.clone());
                     if last_logged_connect_error.as_deref() != Some(msg.as_str()) {
                         if err.is_remote_rejection() {
                             warn!(error = %msg, "Discord IPC handshake rejected; check client_id");
@@ -209,11 +245,16 @@ fn run_worker_loop(
                         last_heartbeat_at = Some(Instant::now());
                         backoff = tunables.initial_backoff;
                         retry_not_before = Instant::now();
+                        status.connected = true;
+                        status.last_error = None;
+                        status.last_sync_at = Some(now_unix_secs());
+                        status.assets_unavailable = assets_unavailable;
                     }
                     Err(err) if err.is_remote_rejection() => {
                         warn!(error = %err, "Discord rejected presence update");
                         retry_not_before = Instant::now() + backoff;
                         backoff = backoff.saturating_mul(2).min(tunables.max_backoff);
+                        status.last_error = Some(err.to_string());
                     }
                     Err(err) => {
                         warn!(error = %err, "lost Discord IPC connection; scheduling reconnect");
@@ -223,9 +264,17 @@ fn run_worker_loop(
                         last_heartbeat_at = None;
                         next_connect_at = Instant::now() + backoff;
                         backoff = backoff.saturating_mul(2).min(tunables.max_backoff);
+                        status.connected = false;
+                        status.last_error = Some(err.to_string());
+                        status.assets_unavailable = false;
                     }
                 }
             }
+        }
+
+        if last_sent_status.as_ref() != Some(&status) {
+            let _ = status_tx.send(status.clone());
+            last_sent_status = Some(status.clone());
         }
 
         let now = Instant::now();
@@ -325,7 +374,7 @@ mod tests {
     fn worker_retries_without_assets_once_and_reuses_no_assets_mode() {
         let obs = Arc::new(Mutex::new(Vec::new()));
         let connector_obs = obs.clone();
-        let worker = DiscordWorker::spawn_with_connector_and_tunables(
+        let mut worker = DiscordWorker::spawn_with_connector_and_tunables(
             "123".into(),
             test_tunables(),
             Box::new(move |_| {
@@ -350,6 +399,11 @@ mod tests {
 
         let mut second = sample_activity();
         second.state = "in repo-2".into();
+        assert!(wait_for(Duration::from_secs(2), || {
+            let st = worker.poll_status();
+            st.assets_unavailable && st.last_sync_at.is_some() && st.last_error.is_none()
+        }));
+
         worker.sync(Some(second));
         assert!(wait_for(Duration::from_secs(2), || {
             set_activity_payloads(&obs.lock().unwrap()).len() >= 3

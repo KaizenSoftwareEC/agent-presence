@@ -1,3 +1,5 @@
+mod health;
+
 use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -52,6 +54,13 @@ pub struct DaemonStatus {
     pub pid_path: String,
     pub client_id_configured: bool,
     pub privacy_mode: bool,
+    pub discord_connected: Option<bool>,
+    pub last_error: Option<String>,
+    pub last_sync_at: Option<u64>,
+    pub config_loaded_ok: Option<bool>,
+    pub config_error: Option<String>,
+    pub agents_count: Option<usize>,
+    pub unresponsive: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,16 +248,27 @@ pub fn status() -> DaemonStatus {
     let pid = read_pid_info_from(&Config::pid_file_path())
         .filter(|info| verified_daemon_alive(&mut sys, info))
         .map(|info| info.pid);
-    let config = Config::load().unwrap_or_default();
-
-    DaemonStatus {
+    let (config, local_cfg_err) = crate::config::initial_config_from(Config::load());
+    let poll_secs = config.poll_interval_secs;
+    let mut status = DaemonStatus {
         running: pid.is_some(),
         pid,
         config_path: Config::config_file_path().display().to_string(),
         pid_path: Config::pid_file_path().display().to_string(),
         client_id_configured: config.effective_client_id().is_some(),
         privacy_mode: config.privacy_mode,
-    }
+        discord_connected: None,
+        last_error: local_cfg_err.clone(),
+        last_sync_at: None,
+        config_loaded_ok: Some(local_cfg_err.is_none()),
+        config_error: local_cfg_err,
+        agents_count: None,
+        unresponsive: false,
+    };
+
+    let health_snapshot = health::read_health_from(&Config::status_file_path());
+    health::apply_health_to_status(&mut status, health_snapshot.as_ref(), now_secs(), poll_secs);
+    status
 }
 
 pub fn start_detached() -> Result<Option<u32>, DaemonError> {
@@ -439,6 +459,11 @@ pub fn run_foreground() -> Result<(), DaemonError> {
     let mut active_client_id: Option<String> = None;
     let mut session_start: Option<u64> = None;
     let mut warned_missing_client_id = false;
+    let daemon_pid = std::process::id();
+    let daemon_started_at = now_secs();
+    let health_path = Config::status_file_path();
+    let mut last_health: Option<health::DaemonHealth> = None;
+    let mut last_health_error: Option<String> = None;
 
     loop {
         let current_config_mtime = file_mtime(&config_path);
@@ -498,6 +523,33 @@ pub fn run_foreground() -> Result<(), DaemonError> {
         }
         if client_id.is_some() {
             warned_missing_client_id = false;
+        }
+
+        let worker_status = worker.as_mut().map(|w| w.poll_status()).unwrap_or_default();
+        let current_health = health::DaemonHealth::from_inputs(health::HealthInputs {
+            pid: daemon_pid,
+            daemon_started_at,
+            session_start: session_start.unwrap_or(now),
+            now: now_secs(),
+            worker_status: &worker_status,
+            config: &config,
+            config_error: config_error.clone(),
+            snapshot: &snapshot,
+        });
+        if health::should_write_health(last_health.as_ref(), &current_health) {
+            match health::write_health_to(&health_path, &current_health) {
+                Ok(()) => {
+                    last_health = Some(current_health);
+                    last_health_error = None;
+                }
+                Err(err) => {
+                    let msg = err.to_string();
+                    if last_health_error.as_deref() != Some(msg.as_str()) {
+                        warn!(error = %msg, "failed to write status.json health snapshot");
+                        last_health_error = Some(msg);
+                    }
+                }
+            }
         }
 
         if wait_for_stop(&stop_rx, Duration::from_secs(config.poll_interval_secs)) {

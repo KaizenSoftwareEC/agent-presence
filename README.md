@@ -86,9 +86,9 @@ agent-presence config set-client-id YOUR_APPLICATION_ID
 
 `client_id` must be 17–20 decimal digits. It can also be set via `AGENT_PRESENCE_CLIENT_ID` or `DISCORD_CLIENT_ID` in your environment.
 
-### Asset behavior on errors
+### Asset behavior
 
-Discord validates `large_image`/`small_image` keys against the application. If Discord rejects a presence update with icons (for example, a custom `agents.toml` `asset_key` not uploaded to your application), the daemon retries once without icons for the rest of that connection instead of silently dropping the update. Handshake errors and invalid client IDs are reported in `agent-presence status` and in the log file.
+For icons to render on your Discord card, `large_image`/`small_image` keys must exist in the Discord application matching your `client_id` (use a custom Discord application with your own icons if you add custom `asset_key` values in `agents.toml`). Note that Discord IPC may still accept `SET_ACTIVITY` for an unknown asset key without returning an error (the icon simply does not render; verified against live Discord IPC). If Discord *does* reject a presence update with an IPC `ERROR` response, the daemon retries once without icons for the rest of that connection and reports real errors in `agent-presence status` and in the log file.
 
 ### Optional Rich Presence Asset Keys
 

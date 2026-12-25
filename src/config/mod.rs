@@ -8,7 +8,7 @@ use thiserror::Error;
 /// Maintainers (KaizenSoftwareEC) can set their public Discord Application ID here before
 /// tagging a release. Users may override it at any time via `AGENT_PRESENCE_CLIENT_ID`,
 /// `DISCORD_CLIENT_ID`, or `client_id` in `config.toml`.
-pub const DEFAULT_CLIENT_ID: &str = "";
+pub const DEFAULT_CLIENT_ID: &str = "1586128368909418600";
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -212,6 +212,10 @@ mod tests {
         assert_eq!(
             cfg.effective_client_id_with_env(None, None),
             Some("from-file".into())
+        );
+        assert_eq!(
+            Config::default().effective_client_id_with_env(None, None),
+            Some(DEFAULT_CLIENT_ID.into())
         );
     }
 }

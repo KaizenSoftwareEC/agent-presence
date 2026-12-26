@@ -10,6 +10,7 @@ use crate::domain::catalog::AgentCatalog;
 
 pub struct AgentDetector {
     process: ProcessDetector,
+    primary_pid: Option<u32>,
 }
 
 impl Default for AgentDetector {
@@ -22,12 +23,27 @@ impl AgentDetector {
     pub fn new() -> Self {
         Self {
             process: ProcessDetector::new(),
+            primary_pid: None,
         }
     }
 
+    /// Performs two process refreshes separated by `sample_delay` so sysinfo's
+    /// interval-based CPU usage has a reference sample in one-shot CLI calls.
+    pub fn detect_warm(
+        &mut self,
+        catalog: &AgentCatalog,
+        sample_delay: std::time::Duration,
+    ) -> PresenceSnapshot {
+        let _ = self.detect(catalog);
+        std::thread::sleep(sample_delay);
+        self.detect(catalog)
+    }
+
     pub fn detect(&mut self, catalog: &AgentCatalog) -> PresenceSnapshot {
-        let agents = self.process.detect(catalog);
-        let primary_index = select_primary_index(&agents);
+        let mut agents = self.process.detect(catalog);
+        agents.sort_by_key(|a| a.pid);
+        let primary_index = select_primary_sticky(&agents, self.primary_pid);
+        self.primary_pid = primary_index.map(|idx| agents[idx].pid);
 
         PresenceSnapshot {
             agents,
@@ -54,9 +70,27 @@ pub fn select_primary_index(agents: &[DetectedAgent]) -> Option<usize> {
                 a.activity_score,
                 Reverse(a.last_active_age_secs.unwrap_or(u64::MAX)),
                 a.start_time,
+                Reverse(a.pid),
             )
         })
         .map(|(idx, _)| idx)
+}
+
+/// Sticky primary selection: keep the current primary while it is actively working so
+/// instantaneous CPU fluctuations or sibling activity do not flip the icon/project back and forth.
+pub fn select_primary_sticky(
+    agents: &[DetectedAgent],
+    previous_primary_pid: Option<u32>,
+) -> Option<usize> {
+    if let Some(prev_pid) = previous_primary_pid {
+        if let Some(idx) = agents
+            .iter()
+            .position(|a| a.pid == prev_pid && a.status.is_active())
+        {
+            return Some(idx);
+        }
+    }
+    select_primary_index(agents)
 }
 
 fn unix_timestamp_secs() -> u64 {
@@ -125,5 +159,19 @@ mod tests {
     #[test]
     fn returns_none_when_empty() {
         assert_eq!(select_primary_index(&[]), None);
+    }
+
+    #[test]
+    fn warm_detect_returns_sorted_snapshot_without_panic() {
+        let catalog = AgentCatalog::builtin();
+        let mut detector = AgentDetector::new();
+        let snap = detector.detect_warm(&catalog, std::time::Duration::from_millis(2));
+        let pids: Vec<u32> = snap.agents.iter().map(|a| a.pid).collect();
+        let mut sorted = pids.clone();
+        sorted.sort_unstable();
+        assert_eq!(
+            pids, sorted,
+            "snapshot agents must be ordered deterministically by pid"
+        );
     }
 }

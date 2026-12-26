@@ -13,12 +13,14 @@ AgentRule {
     asset_key: "my-agent".into(),
     process_names: vec!["my-agent".into()],
     cmdline_tokens: vec!["my-agent".into()],
+    package_dirs: Vec::new(),
+    exclude_cmdline_tokens: Vec::new(),
 },
 ```
 
 2. Keep process names and tokens **exact** to avoid false positives on short names (for example, `pi` must never match `pip`, `ping`, or `pipewire`).
 3. Add a unit test in `src/domain/catalog.rs` covering the new process name (and Windows `.exe` stem if applicable).
-4. If the agent is an Electron desktop IDE, confirm its helper subprocesses are ignored by `is_electron_helper` in `src/detector/process.rs`.
+4. Match standalone CLI/agent processes, not desktop IDE main binaries (e.g. `cursor-agent` CLI, not `Cursor.exe`). For scripts whose filename is generic (`cli.js`), use `package_dirs` (slash-normalized directory fragments) or distinctive `cmdline_tokens` for the package directory. Use `exclude_cmdline_tokens` to rule out non-agent tools sharing a short binary name. Confirm Electron helper subprocesses remain ignored by `is_electron_helper` in `src/detector/process.rs`.
 5. Optionally mention the new agent and its `asset_key` in `README.md`.
 
 ## Local Checks

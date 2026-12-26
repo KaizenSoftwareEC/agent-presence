@@ -37,11 +37,8 @@ pub struct DetectedAgent {
     pub branch: Option<String>,
     pub cwd: Option<String>,
     pub pid: u32,
-    #[serde(skip)]
     pub activity_score: u32,
-    #[serde(skip)]
     pub last_active_age_secs: Option<u64>,
-    #[serde(skip)]
     pub start_time: u64,
 }
 

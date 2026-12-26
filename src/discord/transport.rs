@@ -5,9 +5,19 @@ use crate::discord::DiscordError;
 pub trait Transport: Read + Write + Send {}
 impl<T: Read + Write + Send> Transport for T {}
 
+fn is_ipc_disabled() -> bool {
+    std::env::var("AGENT_PRESENCE_IPC_DISABLED")
+        .map(|v| v.trim() == "1" || v.trim().eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+}
+
 #[cfg(windows)]
 pub fn connect() -> Result<Box<dyn Transport>, DiscordError> {
     use std::fs::OpenOptions;
+
+    if is_ipc_disabled() {
+        return Err(DiscordError::NotRunning);
+    }
 
     for idx in 0..10 {
         let path = format!(r"\\.\pipe\discord-ipc-{idx}");
@@ -21,6 +31,10 @@ pub fn connect() -> Result<Box<dyn Transport>, DiscordError> {
 
 #[cfg(unix)]
 pub fn connect() -> Result<Box<dyn Transport>, DiscordError> {
+    if is_ipc_disabled() {
+        return Err(DiscordError::NotRunning);
+    }
+
     if let Some(stream) = connect_unix_socket() {
         return Ok(Box::new(stream));
     }

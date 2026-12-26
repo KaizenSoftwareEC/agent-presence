@@ -1,6 +1,6 @@
 [package]
 name = "agent-presence"
-version = "0.1.6"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/KaizenSoftwareEC/agent-presence"
@@ -20,12 +20,15 @@ serde_json = "1"
 sysinfo = { version = "0.33", default-features = false, features = ["system"] }
 thiserror = "2"
 toml = "0.8"
+toml_edit = "0.22"
+tracing-appender = "0.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+signal-hook = "0.3"
 
 [dev-dependencies]
 tempfile = "3"

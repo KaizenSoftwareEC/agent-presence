@@ -1,18 +1,14 @@
-mod config;
-mod daemon;
-mod detector;
-mod discord;
-mod domain;
-
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use tracing_subscriber::EnvFilter;
 
-use crate::config::Config;
-use crate::detector::AgentDetector;
-use crate::domain::catalog::AgentCatalog;
-use crate::domain::formatter::format_activity;
+use agent_presence::config::Config;
+use agent_presence::daemon;
+use agent_presence::detector::AgentDetector;
+use agent_presence::discord;
+use agent_presence::domain::catalog::AgentCatalog;
+use agent_presence::domain::formatter::format_activity;
+use agent_presence::logging;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -39,7 +35,7 @@ enum Commands {
     Start,
     /// Stop the running background daemon
     Stop,
-    /// Show daemon status and configuration summary
+    /// Show daemon liveness, Discord connection state and configuration summary
     Status {
         /// Output JSON status
         #[arg(long)]
@@ -62,17 +58,18 @@ enum ConfigAction {
     Path,
     /// Print the current configuration
     Show,
-    /// Set the Discord Application ID in config.toml
+    /// Set the Discord Application ID (17-20 digits) in config.toml
     SetClientId { id: String },
 }
 
 fn main() -> ExitCode {
-    init_tracing();
-
     let cli = Cli::parse();
-    let result = match cli.command {
+    if !matches!(&cli.command, Commands::Run) {
+        logging::init_cli_tracing();
+    }
+    let result: Result<(), Box<dyn std::error::Error>> = match cli.command {
         Commands::Detect { json } => cmd_detect(json),
-        Commands::Run => daemon::run_foreground().map_err(Into::into),
+        Commands::Run => cmd_run(),
         Commands::Start => cmd_start(),
         Commands::Stop => cmd_stop(),
         Commands::Status { json } => cmd_status(json),
@@ -90,20 +87,16 @@ fn main() -> ExitCode {
     }
 }
 
-fn init_tracing() {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .with_target(false)
-        .try_init();
+fn cmd_run() -> Result<(), Box<dyn std::error::Error>> {
+    let _guard = logging::init_daemon_tracing(&logging::default_logs_dir())?;
+    Ok(daemon::run_foreground()?)
 }
 
 fn cmd_detect(json: bool) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load()?;
     let catalog = AgentCatalog::load_with_overrides(&Config::agents_file_path())?;
     let mut detector = AgentDetector::new();
-    let snapshot = detector.detect(&catalog);
+    let snapshot = detector.detect_warm(&catalog, std::time::Duration::from_millis(250));
 
     if json {
         println!("{}", serde_json::to_string_pretty(&snapshot)?);
@@ -193,13 +186,36 @@ fn cmd_status(json: bool) -> Result<(), Box<dyn std::error::Error>> {
             "disabled"
         }
     );
+    if let Some(connected) = info.discord_connected {
+        println!(
+            "Discord:   {}",
+            if connected {
+                "connected"
+            } else {
+                "disconnected"
+            }
+        );
+    }
+    if let Some(count) = info.agents_count {
+        println!("Agents:    {count}");
+    }
+    if info.unresponsive {
+        println!("Health:    unresponsive (stale status snapshot)");
+    }
+    if let Some(ref err) = info.config_error {
+        println!("Config err: {err}");
+    }
+    if let Some(ref err) = info.last_error {
+        if info.config_error.as_deref() != Some(err.as_str()) {
+            println!("Last err:  {err}");
+        }
+    }
     Ok(())
 }
 
 fn cmd_toggle_privacy() -> Result<(), Box<dyn std::error::Error>> {
-    let mut config = Config::load()?;
-    config.privacy_mode = !config.privacy_mode;
-    config.save()?;
+    let current = Config::load()?;
+    let config = Config::write_privacy_mode(&Config::config_file_path(), !current.privacy_mode)?;
     println!(
         "privacy_mode is now {}",
         if config.privacy_mode {
@@ -221,13 +237,7 @@ fn cmd_config(action: ConfigAction) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", toml::to_string_pretty(&config)?);
         }
         ConfigAction::SetClientId { id } => {
-            let trimmed = id.trim();
-            if trimmed.is_empty() {
-                return Err("client ID cannot be empty".into());
-            }
-            let mut config = Config::load()?;
-            config.client_id = Some(trimmed.to_string());
-            config.save()?;
+            Config::write_client_id(&Config::config_file_path(), &id)?;
             println!(
                 "Saved client_id to {}",
                 Config::config_file_path().display()
